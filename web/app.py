@@ -37,6 +37,7 @@ WATCH_SCORE_THRESHOLD = 0.35
 MARKET_SOURCE_DIR = ROOT / "data" / "market_sources"
 MOCK_DRAFT_CONSENSUS_PATH = ROOT / "data" / "mock_drafts" / "2027" / "consensus.csv"
 BOARDED_PLAYERS_PATH = ROOT / "data" / "boarded_players.csv"
+BOARDED_PLAYERS_TEXT_PATH = ROOT / "data" / "boarded_players.txt"
 DYNASTY_POSITIONS = {"QB", "RB", "WR", "TE"}
 DYNASTY_VALUE_WEIGHTS = {1: 0.50, 2: 0.30, 3: 0.20}
 WR_STYLE_LABEL_ALIASES = {
@@ -426,14 +427,37 @@ class ModelStore:
         return out.drop_duplicates(["name_key", "position"])
 
     def _load_boarded_players(self) -> pd.DataFrame:
-        """Load the user-editable prospect allowlist used by the Boarded filter."""
+        """Load the user-editable prospect allowlist used by the Boarded filter.
+
+        The plain-text list is intentionally the preferred source: one player
+        name per line is enough to maintain the curated group. The structured
+        CSV remains a fallback for older builds and for users who need
+        season/position-specific matching.
+        """
         columns = ["prospect_season", "player_id", "athlete_name", "position", "notes"]
-        if not BOARDED_PLAYERS_PATH.exists():
+        if BOARDED_PLAYERS_TEXT_PATH.exists():
+            try:
+                names = [
+                    line.split("#", 1)[0].strip()
+                    for line in BOARDED_PLAYERS_TEXT_PATH.read_text(encoding="utf-8").splitlines()
+                ]
+            except OSError:
+                names = []
+            names = [name for name in names if name]
+            frame = pd.DataFrame({
+                "prospect_season": [np.nan] * len(names),
+                "player_id": [""] * len(names),
+                "athlete_name": names,
+                "position": [""] * len(names),
+                "notes": ["plain-text allowlist"] * len(names),
+            })
+        elif not BOARDED_PLAYERS_PATH.exists():
             return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
-        try:
-            frame = pd.read_csv(BOARDED_PLAYERS_PATH)
-        except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
-            return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
+        else:
+            try:
+                frame = pd.read_csv(BOARDED_PLAYERS_PATH)
+            except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
+                return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
         if frame.empty:
             return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
         if "prospect_season" not in frame.columns:

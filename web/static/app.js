@@ -34,7 +34,7 @@ const state = {
   prospectSeason: "2026",
   prospectPipeline: "rolling",
   prospectSnapshotStage: "latest",
-  prospectPool: "board",
+  prospectPool: "boarded",
   prospectPosition: "ALL",
   prospectTier: "ALL",
   prospectModel: "pre_draft",

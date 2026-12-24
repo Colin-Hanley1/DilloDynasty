@@ -1,0 +1,57 @@
+# Add one player name per line. Blank lines and comments are ignored.
+# This curated group is the default Rookie Board view.
+
+Drew Mestemaker
+CJ Carr
+Austin Simmons
+Darian Mensah
+Trinidad Chambliss
+Jayden Maiava
+Brendan Sorsby
+Sam Leavitt
+Gunner Stockton
+
+Jadan Baugh
+Kewan Lacy
+Wayshawn Parker
+LJ Martin
+Dylan Riley
+Isaac Brown
+Nate Frazier
+DeSean Bishop
+Justice Haynes
+Mark Fletcher Jr.
+Hollywood Smothers
+
+Jeremiah Smith
+Charlie Becker
+Reed Harris
+Nick Marsh
+Jackson Harris
+KJ Duff
+Ryan Coleman-Williams
+Cam Coleman
+Deuce Alexander
+Ryan Wingo
+Junior Sherrill
+Wyatt Young
+Amare Thomas
+Mario Craver
+Bryant Wesco Jr.
+Griffin Wilde
+Omarion Miller
+Braden Pegan
+Mike Matthews
+Jordan Faison
+Cooper Barkate
+Duce Robinson
+Nyck Harbor
+
+Trey'Dez Green
+Jamari Johnson
+Luke Reynolds
+Terrance Carter Jr.
+DJ Vonnahme
+Jelani Thurman
+Willie Rodriguez
+Peter Clarke
