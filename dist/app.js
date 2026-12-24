@@ -134,6 +134,16 @@ async function staticJSON(file) {
   return staticDataCache.get(file);
 }
 
+async function staticProfileJSON(file) {
+  const cacheKey = `profile:${file}`;
+  if (!staticDataCache.has(cacheKey)) {
+    const response = await fetch(new URL(`./${file}`, window.location.href));
+    if (!response.ok) throw new Error(`Public profile file unavailable: ${file}`);
+    staticDataCache.set(cacheKey, response.json());
+  }
+  return staticDataCache.get(cacheKey);
+}
+
 function staticParamURL(path) {
   return new URL(path, window.location.href);
 }
@@ -302,7 +312,7 @@ async function staticProfile(path) {
     const season = parts[2];
     const playerId = decodeURIComponent(parts[3]);
     try {
-      return await staticJSON(`profiles/${season}/${encodeURIComponent(playerId)}.json`);
+      return await staticProfileJSON(`profiles/${season}/${encodeURIComponent(playerId)}.json`);
     } catch (error) {
       const base = await staticJSON(`prospects/${season}-latest.json`);
       const row = (base.rows || []).find((candidate) => String(candidate.player_id) === String(playerId));
@@ -313,7 +323,7 @@ async function staticProfile(path) {
   if (parts[1] === "profile" && parts.length >= 3) {
     const playerId = decodeURIComponent(parts[2]);
     try {
-      return await staticJSON(`profiles/legacy/${encodeURIComponent(playerId)}.json`);
+      return await staticProfileJSON(`profiles/legacy/${encodeURIComponent(playerId)}.json`);
     } catch (error) {
       const players = await staticJSON("players.json");
       const row = (players.rows || []).find((candidate) => String(candidate.player_id) === String(playerId));
