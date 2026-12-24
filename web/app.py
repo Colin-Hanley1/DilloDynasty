@@ -38,6 +38,12 @@ MOCK_DRAFT_CONSENSUS_PATH = ROOT / "data" / "mock_drafts" / "2027" / "consensus.
 BOARDED_PLAYERS_PATH = ROOT / "data" / "boarded_players.csv"
 DYNASTY_POSITIONS = {"QB", "RB", "WR", "TE"}
 DYNASTY_VALUE_WEIGHTS = {1: 0.50, 2: 0.30, 3: 0.20}
+WR_STYLE_LABEL_ALIASES = {
+    "Vertical efficient threat": "Vertical Efficiency",
+    "Balanced efficiency-risk profile": "Mid-Range Volatility",
+    "Balanced field receiver": "Balanced Possession",
+    "Short-area efficiency-risk profile": "Short-Area Low-Yield",
+}
 MARKET_SOURCE_DEFINITIONS = {
     "dynastyprocess": {
         "label": "DynastyProcess",
@@ -120,6 +126,13 @@ def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.lower() in {"true", "1", "yes", "y"}
     return bool(value)
+
+
+def _wr_style_label(value: Any) -> Any:
+    if value is None or value is pd.NA:
+        return value
+    text = str(value).strip()
+    return WR_STYLE_LABEL_ALIASES.get(text, value)
 
 
 def _number(value: Any, digits: int = 1) -> float | None:
@@ -922,7 +935,7 @@ class ModelStore:
         label_map = {}
         if {"cluster_id", "cluster_label"}.issubset(summary.columns):
             label_map = {
-                int(value): label
+                int(value): _wr_style_label(label)
                 for value, label in zip(summary["cluster_id"], summary["cluster_label"])
                 if pd.notna(value)
             }
@@ -938,7 +951,7 @@ class ModelStore:
             probability_cluster_id = int(str(column).rsplit("_", 1)[-1])
             cluster_probabilities.append({
                 "cluster_id": probability_cluster_id,
-                "label": label_map.get(probability_cluster_id, f"WR profile {probability_cluster_id + 1}"),
+                "label": _wr_style_label(label_map.get(probability_cluster_id, f"WR profile {probability_cluster_id + 1}")),
                 "probability": row.get(column),
             })
         historical_comps = []
@@ -982,7 +995,14 @@ class ModelStore:
                 })
         return _clean_record({
             **row.to_dict(),
-            "cluster_profile": cluster_row.iloc[0].to_dict() if not cluster_row.empty else {},
+            "wr_cluster_label": _wr_style_label(row.get("wr_cluster_label")),
+            "cluster_profile": (
+                {
+                    **cluster_row.iloc[0].to_dict(),
+                    "cluster_label": _wr_style_label(cluster_row.iloc[0].get("cluster_label")),
+                }
+                if not cluster_row.empty else {}
+            ),
             "cluster_probabilities": sorted(
                 cluster_probabilities,
                 key=lambda value: float(value["probability"] or 0.0),

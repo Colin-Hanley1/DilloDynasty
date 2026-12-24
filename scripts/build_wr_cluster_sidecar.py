@@ -3,10 +3,11 @@
 
 This artifact is deliberately independent from the rolling board model. It
 fits a Gaussian mixture model to each WR's latest observed college profile
-using body, workload, efficiency, share, and explosive-play features. A
-silhouette sweep selects the number of profiles, and each player retains a
-posterior probability for every profile before leakage-safe historical NFL
-outcome rates are attached to the top profile.
+using body, efficiency, catch, depth, and explosive-play features. Workload is
+reported as context but is deliberately excluded from the style clustering. A
+silhouette sweep selects the number of supported profiles, and each player
+retains a posterior probability for every profile before leakage-safe
+historical NFL outcome rates are attached to the top profile.
 
 The projection is an empirical archetype prior, not a replacement for the
 rolling model. Historical walk-forward splits fit the clusters and outcome
@@ -42,19 +43,21 @@ from build_rolling_prospect_model import (  # noqa: E402
 
 
 DEFAULT_OUTPUT_DIR = ROOT / "data" / "fantasy_model_wr_sidecar"
+# These are intentionally style features. Per-game volume, games played, and
+# team opportunity are computed later as usage context rather than allowing
+# them to define the player's playstyle cluster.
 PROFILE_FEATURES = [
-    "height_in", "weight_lbs", "age_at_snapshot", "current_games",
-    "current_targets_per_game", "current_receptions_per_game",
-    "current_receiving_yards_per_game", "current_yards_per_reception",
+    "height_in", "weight_lbs", "current_yards_per_reception",
     "current_yards_per_target", "current_receiving_epa_per_play",
     "current_catch_rate", "current_explosive_rate",
-    "current_explosive_denominator", "current_target_share",
-    "current_receiving_yard_share", "current_team_opportunity_share",
-    "current_opportunity_per_game", "team_pass_rate",
 ]
+USAGE_FEATURES = ["current_target_share", "current_receiving_yard_share"]
 CLUSTER_CANDIDATES = tuple(range(2, 9))
 MIN_TARGETS = 20.0
 MIN_GAMES = 4.0
+MIN_CLUSTER_SUPPORT = 60
+PREFERRED_MIN_CLUSTERS = 4
+SILHOUETTE_TOLERANCE = 0.85
 OUTCOME_PRIOR_ROWS = 25.0
 USEFUL_PPG_THRESHOLD = 9.0
 
@@ -178,7 +181,7 @@ def fit_clusterer(train: pd.DataFrame) -> tuple[SimpleImputer, RobustScaler, Gau
     scaler = RobustScaler()
     train_matrix = scaler.fit_transform(imputer.fit_transform(feature_matrix(train, columns)))
     unique_rows = max(int(np.unique(train_matrix, axis=0).shape[0]), 1)
-    max_clusters = min(max(CLUSTER_CANDIDATES), max(2, len(train) // 30), unique_rows)
+    max_clusters = min(max(CLUSTER_CANDIDATES), max(2, len(train) // MIN_CLUSTER_SUPPORT), unique_rows)
     sweep_rows = []
     candidates = [candidate for candidate in CLUSTER_CANDIDATES if candidate <= max_clusters]
     for cluster_count in candidates:
@@ -193,12 +196,13 @@ def fit_clusterer(train: pd.DataFrame) -> tuple[SimpleImputer, RobustScaler, Gau
             )
             candidate_labels = candidate_model.fit_predict(train_matrix)
             counts = pd.Series(candidate_labels).value_counts()
-            valid = len(counts) == cluster_count and int(counts.min()) >= 8
+            valid = len(counts) == cluster_count and int(counts.min()) >= MIN_CLUSTER_SUPPORT
             silhouette = float(silhouette_score(train_matrix, candidate_labels)) if valid else np.nan
             sweep_rows.append({
                 "cluster_count": cluster_count,
                 "silhouette_score": silhouette,
                 "min_cluster_n": int(counts.min()) if not counts.empty else 0,
+                "min_supported_n": MIN_CLUSTER_SUPPORT,
                 "valid": bool(valid),
             })
         except (ValueError, FloatingPointError):
@@ -206,6 +210,7 @@ def fit_clusterer(train: pd.DataFrame) -> tuple[SimpleImputer, RobustScaler, Gau
                 "cluster_count": cluster_count,
                 "silhouette_score": np.nan,
                 "min_cluster_n": 0,
+                "min_supported_n": MIN_CLUSTER_SUPPORT,
                 "valid": False,
             })
     sweep = pd.DataFrame(sweep_rows)
@@ -213,7 +218,22 @@ def fit_clusterer(train: pd.DataFrame) -> tuple[SimpleImputer, RobustScaler, Gau
     if valid_sweep.empty:
         selected_count = min(4, max_clusters)
     else:
-        selected_count = int(valid_sweep.sort_values(["silhouette_score", "cluster_count"], ascending=[False, True]).iloc[0]["cluster_count"])
+        best_silhouette = float(valid_sweep["silhouette_score"].max())
+        # Silhouette almost always favors two broad buckets. The sidecar is
+        # explicitly intended to describe playstyle, so select the best
+        # supported solution at a richer resolution (four or more profiles)
+        # when one is available. Two- and three-profile solutions remain in
+        # the sweep as diagnostics rather than becoming the displayed model.
+        richer = valid_sweep[valid_sweep["cluster_count"].ge(PREFERRED_MIN_CLUSTERS)]
+        selection_pool = richer if not richer.empty else valid_sweep
+        selected_count = int(
+            selection_pool.sort_values(
+                ["silhouette_score", "cluster_count"], ascending=[False, True]
+            ).iloc[0]["cluster_count"]
+        )
+        sweep["within_selection_tolerance"] = (
+            sweep["silhouette_score"].ge(best_silhouette * SILHOUETTE_TOLERANCE)
+        )
     clusterer = GaussianMixture(
         n_components=selected_count,
         covariance_type="full",
@@ -242,35 +262,171 @@ def assign_clusters(
     return labels, probabilities, uncertainty
 
 
-def cluster_label(cluster_mean: pd.Series, global_mean: pd.Series, global_scale: pd.Series, cluster_id: int) -> str:
+def _style_relative_scores(
+    cluster_mean: pd.Series, global_mean: pd.Series, global_scale: pd.Series
+) -> dict[str, float]:
     relative = (cluster_mean - global_mean).div(global_scale.replace(0.0, np.nan)).fillna(0.0)
-    explosive = relative.get("current_explosive_rate", 0.0)
-    ypr = relative.get("current_yards_per_reception", 0.0)
+    verticality = float(
+        relative.reindex(["current_yards_per_reception", "current_yards_per_target", "current_explosive_rate"])
+        .mean()
+    )
+    efficiency = float(
+        relative.reindex(["current_receiving_epa_per_play", "current_catch_rate"])
+        .mean()
+    )
     size = (relative.get("height_in", 0.0) + relative.get("weight_lbs", 0.0)) / 2.0
-    volume = (relative.get("current_targets_per_game", 0.0) + relative.get("current_target_share", 0.0)) / 2.0
-    catch = relative.get("current_catch_rate", 0.0)
-    efficiency = relative.get("current_receiving_epa_per_play", 0.0)
-    if volume > 0.70:
-        base = "High-volume alpha"
-    elif volume < -0.45:
-        base = "Low-volume role"
-    elif explosive > 0.45 and ypr > 0.35:
-        base = "Explosive separator"
-    elif size > 0.35 and ypr > 0.15:
-        base = "Size / efficiency blend"
-    elif size > 0.25 and volume > -0.20:
-        base = "Size / volume balanced"
-    elif size < -0.35 and catch > 0.25 and volume > 0.10:
-        base = "Slot / chain mover"
-    elif volume < -0.35 and efficiency < -0.20:
-        base = "Low-volume fragile"
-    elif size < -0.20 and efficiency < -0.20:
-        base = "Smaller low-efficiency"
-    elif efficiency > 0.35 and volume < 0.10:
-        base = "Efficient low-volume"
+    return {
+        "verticality": verticality,
+        "efficiency": efficiency,
+        "size": float(size),
+    }
+
+
+def cluster_label(cluster_mean: pd.Series, global_mean: pd.Series, global_scale: pd.Series) -> str:
+    scores = _style_relative_scores(cluster_mean, global_mean, global_scale)
+    verticality = scores["verticality"]
+    efficiency = scores["efficiency"]
+    if verticality > 0.35 and efficiency > 0.25:
+        base = "Vertical Efficiency"
+    elif verticality > 0.35 and efficiency < -0.25:
+        base = "Mid-Range Volatility"
+    elif verticality > 0.35:
+        base = "Vertical Efficiency"
+    elif verticality < -0.35 and efficiency > 0.25:
+        base = "Short-Area Connector"
+    elif verticality < -0.35 and efficiency < -0.25:
+        base = "Short-Area Low-Yield"
+    elif verticality < -0.35:
+        base = "Short-Area Connector"
+    elif efficiency > 0.35:
+        base = "Balanced Possession"
+    elif efficiency < -0.35:
+        base = "Mid-Range Volatility"
     else:
-        base = "Balanced all-around"
-    return f"WR {base} {cluster_id + 1}"
+        base = "Balanced Possession"
+    return base
+
+
+def cluster_description(
+    cluster_mean: pd.Series, global_mean: pd.Series, global_scale: pd.Series
+) -> str:
+    scores = _style_relative_scores(cluster_mean, global_mean, global_scale)
+    traits = []
+    if scores["verticality"] > 0.35:
+        traits.append("higher yards per catch, yards per target, and explosive-play rate")
+    elif scores["verticality"] < -0.35:
+        traits.append("shorter-yardage production with fewer explosive plays")
+    else:
+        traits.append("middle-of-distribution depth and explosiveness")
+    if scores["efficiency"] > 0.35:
+        traits.append("above-average catch rate and receiving EPA/play")
+    elif scores["efficiency"] < -0.35:
+        traits.append("below-average catch rate and receiving EPA/play")
+    else:
+        traits.append("neutral catch and efficiency results")
+    if scores["size"] > 0.35:
+        traits.append("a larger frame")
+    elif scores["size"] < -0.35:
+        traits.append("a smaller frame")
+    else:
+        traits.append("an average frame")
+    return "Style cluster defined by " + "; ".join(traits) + "."
+
+
+def percentile_rank(values: pd.Series, reference: pd.Series) -> pd.Series:
+    """Return an empirical percentile using only the historical reference set."""
+    reference_values = pd.to_numeric(reference, errors="coerce").dropna().sort_values().to_numpy()
+    numeric_values = pd.to_numeric(values, errors="coerce")
+    if not len(reference_values):
+        return pd.Series(50.0, index=values.index, dtype=float)
+    output = pd.Series(np.nan, index=values.index, dtype=float)
+    valid = numeric_values.notna()
+    output.loc[valid] = np.searchsorted(
+        reference_values,
+        numeric_values.loc[valid].to_numpy(),
+        side="right",
+    ) / len(reference_values) * 100.0
+    return output.fillna(50.0)
+
+
+def style_bucket(value: float, high: str, low: str, middle: str) -> str:
+    if value >= 70.0:
+        return high
+    if value <= 30.0:
+        return low
+    return middle
+
+
+def attach_style_descriptors(frame: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
+    """Attach readable style axes and a separate workload context."""
+    output = frame.copy()
+    verticality = pd.concat(
+        [
+            percentile_rank(output["current_yards_per_reception"], reference["current_yards_per_reception"]),
+            percentile_rank(output["current_yards_per_target"], reference["current_yards_per_target"]),
+            percentile_rank(output["current_explosive_rate"], reference["current_explosive_rate"]),
+        ],
+        axis=1,
+    ).mean(axis=1)
+    efficiency = pd.concat(
+        [
+            percentile_rank(output["current_receiving_epa_per_play"], reference["current_receiving_epa_per_play"]),
+            percentile_rank(output["current_catch_rate"], reference["current_catch_rate"]),
+        ],
+        axis=1,
+    ).mean(axis=1)
+    build = pd.concat(
+        [
+            percentile_rank(output["height_in"], reference["height_in"]),
+            percentile_rank(output["weight_lbs"], reference["weight_lbs"]),
+        ],
+        axis=1,
+    ).mean(axis=1)
+    usage = pd.concat(
+        [
+            percentile_rank(output["current_target_share"], reference["current_target_share"]),
+            percentile_rank(output["current_receiving_yard_share"], reference["current_receiving_yard_share"]),
+        ],
+        axis=1,
+    ).mean(axis=1)
+    output["wr_style_verticality_score"] = verticality.round(1)
+    output["wr_style_efficiency_score"] = efficiency.round(1)
+    output["wr_style_build_score"] = build.round(1)
+    output["wr_usage_score"] = usage.round(1)
+    output["wr_usage_tier"] = np.select(
+        [usage.ge(75.0), usage.ge(40.0)],
+        ["featured", "secondary"],
+        default="complementary",
+    )
+
+    tags = []
+    for index in output.index:
+        vertical_tag = style_bucket(
+            float(verticality.loc[index]), "vertical", "short-area", "balanced-depth"
+        )
+        efficiency_tag = style_bucket(
+            float(efficiency.loc[index]), "efficient", "efficiency-risk", "neutral-efficiency"
+        )
+        build_tag = style_bucket(
+            float(build.loc[index]), "big-bodied", "smaller-framed", "average-build"
+        )
+        tags.append(
+            " · ".join(
+                [str(output.at[index, "wr_usage_tier"]).title(), vertical_tag, efficiency_tag, build_tag]
+            )
+        )
+    output["wr_style_tags"] = tags
+    output["wr_style_confidence"] = np.select(
+        [
+            output["wr_cluster_membership_max"].ge(0.70)
+            & output["profile_eligible"].map(bool),
+            output["wr_cluster_membership_max"].ge(0.50)
+            & output["profile_eligible"].map(bool),
+        ],
+        ["high", "moderate"],
+        default="low",
+    )
+    return output
 
 
 def outcome_stats(train: pd.DataFrame, labels: pd.Series) -> tuple[pd.DataFrame, dict[str, float]]:
@@ -387,10 +543,15 @@ def profile_summary(train: pd.DataFrame, labels: pd.Series, columns: list[str], 
     for cluster_id in sorted(labels.unique()):
         members = train.loc[labels.eq(cluster_id)]
         raw_mean = feature_matrix(members, columns).mean()
+        relative_scores = _style_relative_scores(raw_mean, global_mean, global_scale)
         record = {
             "cluster_id": int(cluster_id),
-            "cluster_label": cluster_label(raw_mean, global_mean, global_scale, int(cluster_id)),
+            "cluster_label": cluster_label(raw_mean, global_mean, global_scale),
+            "cluster_description": cluster_description(raw_mean, global_mean, global_scale),
             "profile_support_n": int(support.get(cluster_id, 0)),
+            "style_verticality_relative": relative_scores["verticality"],
+            "style_efficiency_relative": relative_scores["efficiency"],
+            "style_size_relative": relative_scores["size"],
         }
         if not stats.empty:
             row = stats[stats["cluster_id"].eq(cluster_id)]
@@ -415,6 +576,8 @@ def fit_and_project(train: pd.DataFrame, target: pd.DataFrame) -> tuple[pd.DataF
         stats = stats.merge(support, left_on="cluster_id", right_index=True, how="left")
     target_projection = apply_projection(target, target_labels, target_probabilities, target_uncertainty, stats, global_stats)
     train_projection = apply_projection(train, train_labels, train_probabilities, train_uncertainty, stats, global_stats)
+    target_projection = attach_style_descriptors(target_projection, train)
+    train_projection = attach_style_descriptors(train_projection, train)
     summary = profile_summary(train, train_labels, columns, stats)
     summary["global_entry_rate"] = global_stats["entry_rate"]
     summary["global_useful_rate"] = global_stats["useful_rate"]
@@ -432,6 +595,14 @@ def fit_and_project(train: pd.DataFrame, target: pd.DataFrame) -> tuple[pd.DataF
         "cluster_prior_rows": OUTCOME_PRIOR_ROWS,
         "minimum_profile_targets": MIN_TARGETS,
         "minimum_profile_games": MIN_GAMES,
+        "minimum_cluster_support": MIN_CLUSTER_SUPPORT,
+        "preferred_minimum_clusters": PREFERRED_MIN_CLUSTERS,
+        "silhouette_tolerance": SILHOUETTE_TOLERANCE,
+        "excluded_volume_features": [
+            "current_games", "current_targets_per_game", "current_receptions_per_game",
+            "current_receiving_yards_per_game", "current_opportunity_per_game",
+            "current_team_opportunity_share", "team_pass_rate",
+        ],
         "silhouette_sweep": sweep.to_dict(orient="records"),
         "selected_silhouette_score": (
             float(sweep.loc[sweep["cluster_count"].eq(clusterer.n_components), "silhouette_score"].iloc[0])
@@ -520,7 +691,7 @@ def main() -> None:
     all_profiles = pd.concat([historical_projection, current], ignore_index=True, sort=False)
 
     metrics = {
-        "model_version": "wr_playstyle_gmm_sidecar_v2",
+        "model_version": "wr_playstyle_gmm_sidecar_v3_style_first",
         "position": "WR",
         "score_season": args.score_season,
         "profile_features": details["meta"]["feature_columns"],
@@ -539,12 +710,19 @@ def main() -> None:
         "global_expected_3yr_ppg": details["meta"]["global_expected_3yr_ppg"],
         "minimum_profile_targets": MIN_TARGETS,
         "minimum_profile_games": MIN_GAMES,
+        "minimum_cluster_support": MIN_CLUSTER_SUPPORT,
+        "style_axes": {
+            "verticality": "percentile blend of yards/reception, yards/target, and explosive-play rate",
+            "efficiency": "percentile blend of receiving EPA/play and catch rate",
+            "build": "percentile blend of height and weight",
+            "usage_context": "percentile blend of target share and receiving-yard share; not used for clustering",
+        },
         "useful_ppg_threshold": USEFUL_PPG_THRESHOLD,
         "validation": validation_summary,
         "outcome_definition": {
             "entry_3yr": "any NFL games within three seasons",
             "useful_3yr": f"three-year NFL fantasy PPG >= {USEFUL_PPG_THRESHOLD} for WR",
-            "projection": "posterior-weighted blend of GMM profile empirical rates/means shrunk toward the global WR prior; top profile and full membership probabilities are retained",
+            "projection": "posterior-weighted blend of GMM style-profile empirical rates/means shrunk toward the global WR prior; top profile and full membership probabilities are retained",
         },
     }
     all_profiles.to_parquet(args.output_dir / "wr_cluster_profiles.parquet", index=False, compression="zstd")
