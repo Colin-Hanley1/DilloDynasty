@@ -1,0 +1,178 @@
+{
+  "dataset": "nfl_outcomes",
+  "college_source": "data/player_2014_2026/player_season_adjusted.parquet",
+  "nfl_start_season": 2014,
+  "nfl_end_season": 2025,
+  "season_scope": "REG",
+  "created_at_utc": "2026-12-06T22:35:13.400549+00:00",
+  "source_records": [
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/players/players.parquet",
+      "path": "/private/tmp/nflverse_full/players.parquet",
+      "bytes": 3790168,
+      "sha256": "fbac22dfc1becf3c8b8ce0386ed230293a8b4565ee5b95b2118271ad9c13eefc"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2014.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2014.parquet",
+      "bytes": 489433,
+      "sha256": "51ae5047bb95297e039ba3d6560cee1ed16407f2e91897f6c9c79aafecdef397"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2014.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2014.parquet",
+      "bytes": 805269,
+      "sha256": "37513bb5e2462f0d622ce77691292efda0262a15df1ebd47eca007f024bd4820"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2015.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2015.parquet",
+      "bytes": 511974,
+      "sha256": "61a57f4484a556d4cad1cf50030a8a8822a345eace783e013f8ba8ae2f721243"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2015.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2015.parquet",
+      "bytes": 806204,
+      "sha256": "8765f12aaaee8d1b84b47556fcef32fcad33bd15d1f1b35a565c7a62fc7f781b"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2016.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2016.parquet",
+      "bytes": 754038,
+      "sha256": "70d0ceab697860e946a2acdafcae48809015dcdaf06bd21d26777473cff7db8f"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2016.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2016.parquet",
+      "bytes": 805585,
+      "sha256": "7f6dbdc0fba4b445817dcbb3e04d0b68741f953673158c0795702e7264b71289"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2017.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2017.parquet",
+      "bytes": 734927,
+      "sha256": "2f633cf331f561ea5346238a1808e8a68811eb280084e75f0dd09880535c5012"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2017.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2017.parquet",
+      "bytes": 801948,
+      "sha256": "9244e3e713fa623fa7d4088a24cf0c033a61de6dc724d856ee8f4832ff206acd"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2018.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2018.parquet",
+      "bytes": 762634,
+      "sha256": "0fcd3c3f098dbb5350be2095959acf38202602c6b3c71475e883fabda23077a8"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2018.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2018.parquet",
+      "bytes": 804144,
+      "sha256": "a174d79e4f2bf2e75fe7c3cf90f0dd500b524dc51924adbf230edf2229cfb75a"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2019.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2019.parquet",
+      "bytes": 778811,
+      "sha256": "08ef64996cecdff2f4631ca26b21ed9a39bf5fba0b3379d902e531facf81e5c4"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2019.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2019.parquet",
+      "bytes": 802840,
+      "sha256": "ee656f57f4deebeb7192fd6c934b467b0734851fca12ee20021f5a72fb179491"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2020.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2020.parquet",
+      "bytes": 843938,
+      "sha256": "8d601bf5c5d669465481421ad5cd1a1470d51792054e84bdc04f3620785f7530"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2020.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2020.parquet",
+      "bytes": 817192,
+      "sha256": "b2a411b4f20bd2075f2d884255704efd83b198fb883d348f2dc79083e65cbb31"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2021.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2021.parquet",
+      "bytes": 817361,
+      "sha256": "3e9f67569e940b54b3778ef2c9150850920b5bf93143bad3bd158e649825cf6b"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2021.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2021.parquet",
+      "bytes": 858776,
+      "sha256": "15661a47a0d4654b2b8b4f6526398acc7f5a6f3d639f3e28f45c6fca6f5956a3"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2022.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2022.parquet",
+      "bytes": 803573,
+      "sha256": "063c0da93f612811e1c4a4c12727a56fd2716197864795f15aa2f10a591b00c0"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2022.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2022.parquet",
+      "bytes": 851489,
+      "sha256": "9f38a157735f3040d8740e10e099506ded0f070857a0f055d46067e6c9fd8ac4"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2023.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2023.parquet",
+      "bytes": 794392,
+      "sha256": "0fa5abf9b462a087ecb17f3268ed7233ce9935e95d77be94ad6bac66adf8e281"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2023.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2023.parquet",
+      "bytes": 849579,
+      "sha256": "c70d91e5c394f51093bda6185e69186eeb83e4ac38b7209a3dec3362e44be012"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2024.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2024.parquet",
+      "bytes": 829272,
+      "sha256": "4b144e8eda5a159f36037b02e8b7d5a7861acb65b0816b0a063244992038dcf8"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2024.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2024.parquet",
+      "bytes": 852924,
+      "sha256": "59002f5c80e7dc536713ab8ab6ef7053b385957585ec3dec2929370566b5eabd"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_2025.parquet",
+      "path": "/private/tmp/nflverse_full/roster_weekly_2025.parquet",
+      "bytes": 850871,
+      "sha256": "a8764c947bfe6a9d8f122a194e3f026973c8efcc8a3456c67cbfac4371c20342"
+    },
+    {
+      "url": "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2025.parquet",
+      "path": "/private/tmp/nflverse_full/stats_player_week_2025.parquet",
+      "bytes": 858910,
+      "sha256": "e2d7b4c151194bbc3e774f42756d110139085207fa7f0c0cafd0ee10113f8e2e"
+    }
+  ],
+  "counts": {
+    "college_players": 21045,
+    "direct_espn_matches": 1895,
+    "alternate_espn_matches": 737,
+    "ambiguous_espn_ids": 0,
+    "ambiguous_alternate_espn_ids": 0,
+    "reviewed_exact_name_position_school_matches": 29,
+    "unmatched_college_players": 18384,
+    "linked_nfl_season_rows": 7662,
+    "linked_nfl_career_rows": 2406,
+    "nfl_game_played_players": 1342,
+    "fantasy_relevant_players": 1209
+  },
+  "outputs": {
+    "player_linkage": "data/nfl_outcomes/player_linkage.parquet",
+    "nfl_player_season": "data/nfl_outcomes/nfl_player_season.parquet",
+    "nfl_player_career": "data/nfl_outcomes/nfl_player_career.parquet"
+  }
+}

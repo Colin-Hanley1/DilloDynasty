@@ -1,0 +1,35 @@
+{
+  "dataset": "team_fpi_end_of_year",
+  "source": "SportsDataverse cfb_fpi_weekly release (ESPN-derived)",
+  "selection_rule": "For each team-season, select the latest valid non-null snapshot by run_date_time_key, excluding snapshot_out_of_sequence rows.",
+  "coverage": {
+    "start_season": 2010,
+    "end_season": 2026
+  },
+  "row_count": 2193,
+  "input_files": [
+    "data/team_fpi_weekly/cfb_fpi_weekly_2010.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2011.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2012.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2013.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2014.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2015.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2016.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2017.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2018.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2019.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2020.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2021.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2022.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2023.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2024.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2025.parquet",
+    "data/team_fpi_weekly/cfb_fpi_weekly_2026.parquet"
+  ],
+  "created_at": "2026-12-04T05:08:37.883256+00:00",
+  "output": {
+    "path": "data/team_fpi_end_of_year.parquet",
+    "size_bytes": 107507,
+    "sha256": "fbfab387f331bece2866193c452002a22fc49c3ceb02ec9e9c7ae5cc9f83119e"
+  }
+}

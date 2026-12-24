@@ -1,0 +1,165 @@
+{
+  "dataset": "team_fpi_weekly",
+  "source": "SportsDataverse cfb_fpi_weekly release (ESPN-derived)",
+  "source_release": "cfb_fpi_weekly",
+  "coverage_requested": {
+    "start_season": 2010,
+    "end_season": 2026
+  },
+  "retrieved_at": "2026-12-03T23:29:22.287478+00:00",
+  "records": [
+    {
+      "season": 2010,
+      "filename": "cfb_fpi_weekly_2010.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2010.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.280184+00:00",
+      "status": "existing",
+      "size_bytes": 155764,
+      "sha256": "a53ef15f86e68c70d1a0427e275d9204f81221aaf158e4aefb9101c90fa8155f"
+    },
+    {
+      "season": 2011,
+      "filename": "cfb_fpi_weekly_2011.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2011.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.281271+00:00",
+      "status": "existing",
+      "size_bytes": 155742,
+      "sha256": "24a95c7743a5bf205ba101fc7485206b09bc044c63a82a7028b4080aaf8dd769"
+    },
+    {
+      "season": 2012,
+      "filename": "cfb_fpi_weekly_2012.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2012.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.281736+00:00",
+      "status": "existing",
+      "size_bytes": 160423,
+      "sha256": "a480b58288f6bffaf3f96f0104eb1a3a95d7585723811a28f8f7992763a3cc57"
+    },
+    {
+      "season": 2013,
+      "filename": "cfb_fpi_weekly_2013.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2013.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.282223+00:00",
+      "status": "existing",
+      "size_bytes": 170813,
+      "sha256": "0601f778b597bcb984940fef2f7cf6ad52da4f922decb1d5272fddf5db73607a"
+    },
+    {
+      "season": 2014,
+      "filename": "cfb_fpi_weekly_2014.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2014.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.282684+00:00",
+      "status": "existing",
+      "size_bytes": 202661,
+      "sha256": "cb3be9b32bfe54984983aea9b1ae01b138af2908288a0153f61e942a62c5dc8c"
+    },
+    {
+      "season": 2015,
+      "filename": "cfb_fpi_weekly_2015.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2015.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.283137+00:00",
+      "status": "existing",
+      "size_bytes": 190775,
+      "sha256": "7725b6d71dc53cc2410ba49cf83d26875b12c892152ba19b12fd982d06f06caf"
+    },
+    {
+      "season": 2016,
+      "filename": "cfb_fpi_weekly_2016.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2016.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.283564+00:00",
+      "status": "existing",
+      "size_bytes": 190761,
+      "sha256": "ed0a73c5282976539034b799634cab3a06bceeb0163bd970d06a32d82d63e8bf"
+    },
+    {
+      "season": 2017,
+      "filename": "cfb_fpi_weekly_2017.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2017.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.283944+00:00",
+      "status": "existing",
+      "size_bytes": 192230,
+      "sha256": "9293c3103a5ab5ed045d328c596cde9aa911e1f5463e9cbadb6a7e3f3bd119c7"
+    },
+    {
+      "season": 2018,
+      "filename": "cfb_fpi_weekly_2018.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2018.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.284298+00:00",
+      "status": "existing",
+      "size_bytes": 197588,
+      "sha256": "964d271f8c7fdec103bb2486c7b5ed57874c99fad7aaec4914f5808db8b5c008"
+    },
+    {
+      "season": 2019,
+      "filename": "cfb_fpi_weekly_2019.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2019.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.284643+00:00",
+      "status": "existing",
+      "size_bytes": 198984,
+      "sha256": "257f2e3e4b28e0aea426c36c5f39c70a3476297dcbd33e16b388735734b62068"
+    },
+    {
+      "season": 2020,
+      "filename": "cfb_fpi_weekly_2020.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2020.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.284974+00:00",
+      "status": "existing",
+      "size_bytes": 192770,
+      "sha256": "a63b06ddec217b71a99a5942315520bc63cd1c077e30f02343b6ce357c8411d4"
+    },
+    {
+      "season": 2021,
+      "filename": "cfb_fpi_weekly_2021.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2021.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.285285+00:00",
+      "status": "existing",
+      "size_bytes": 205606,
+      "sha256": "4f7396354f6274c60f751378e31db9e02693b68f4a6d6a21e06978fdfeebc99a"
+    },
+    {
+      "season": 2022,
+      "filename": "cfb_fpi_weekly_2022.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2022.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.285735+00:00",
+      "status": "existing",
+      "size_bytes": 199058,
+      "sha256": "e88dfcfdaf06b70e3f348069a2a02d871d8f9fc210a5869297ef498aa8b5891b"
+    },
+    {
+      "season": 2023,
+      "filename": "cfb_fpi_weekly_2023.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2023.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.286096+00:00",
+      "status": "existing",
+      "size_bytes": 201209,
+      "sha256": "dfca578e76e890310199b45e8efabbc819d34227694c0361c6e67d39353f204f"
+    },
+    {
+      "season": 2024,
+      "filename": "cfb_fpi_weekly_2024.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2024.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.286443+00:00",
+      "status": "existing",
+      "size_bytes": 219172,
+      "sha256": "78cd79ae3399cc0134d6d6b5bc92f15c8cba451ebce2e6f80a52253d6f6619d9"
+    },
+    {
+      "season": 2025,
+      "filename": "cfb_fpi_weekly_2025.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2025.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.286829+00:00",
+      "status": "existing",
+      "size_bytes": 219363,
+      "sha256": "8b430de3b3ddcfcad770ef5fbab61f47f94d3f59ea5567b4dda6e877472a9082"
+    },
+    {
+      "season": 2026,
+      "filename": "cfb_fpi_weekly_2026.parquet",
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_fpi_weekly/cfb_fpi_weekly_2026.parquet",
+      "retrieved_at": "2026-12-03T23:29:22.287165+00:00",
+      "status": "existing",
+      "size_bytes": 194055,
+      "sha256": "cb71d2b3562a6a2c74a79a1c6966964df389e77c45ef4ee14ccffc5538dd1153"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "dataset": "player_2014_2026",
+  "start_season": 2014,
+  "end_season": 2026,
+  "created_at": "2026-12-04T05:45:09.409280+00:00",
+  "seasons": [
+    2014,
+    2015,
+    2016,
+    2017,
+    2018,
+    2019,
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026
+  ],
+  "player_season_raw_rows": 47788,
+  "player_season_adjusted_rows": 47788,
+  "unique_players": 21045,
+  "position_counts": {
+    "WR": 20001,
+    "RB": 13504,
+    "QB": 7398,
+    "TE": 6885
+  },
+  "raw_output": "/Users/colinhanley/DynastyModel/data/player_2014_2026/player_season_raw.parquet",
+  "adjusted_output": "/Users/colinhanley/DynastyModel/data/player_2014_2026/player_season_adjusted.parquet",
+  "season_manifests": [
+    "/Users/colinhanley/DynastyModel/data/player_2014/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2015/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2016/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2017/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2018/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2019/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2020/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2021/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2022/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2023/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2024/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2025/manifest.json",
+    "/Users/colinhanley/DynastyModel/data/player_2026/manifest.json"
+  ]
+}

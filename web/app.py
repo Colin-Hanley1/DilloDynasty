@@ -1,0 +1,3694 @@
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+from bisect import bisect_left, bisect_right
+from itertools import combinations
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+import pandas as pd
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC_DIR = ROOT / "web" / "static"
+LEAGUE_STATE_PATH = ROOT / "dynasty_league.json"
+PLAYER_PATH = ROOT / "data" / "player_2014_2026" / "player_season_adjusted.parquet"
+NFL_LINKAGE_PATH = ROOT / "data" / "nfl_outcomes" / "player_linkage.parquet"
+NFL_SEASON_PATH = ROOT / "data" / "nfl_outcomes" / "nfl_player_season.parquet"
+NFL_CAREER_PATH = ROOT / "data" / "nfl_outcomes" / "nfl_player_career.parquet"
+MODEL_DIRS = {
+    2025: ROOT / "data" / "fantasy_model",
+    2026: ROOT / "data" / "fantasy_model_2026",
+}
+ACTIVE_MODEL_DIR = ROOT / "data" / "fantasy_model_active"
+ROLLING_MODEL_DIR = ROOT / "data" / "fantasy_model_rolling"
+WR_SIDECAR_DIR = ROOT / "data" / "fantasy_model_wr_sidecar"
+DRAFTABILITY_SAMPLE_GAMES = 4.0
+DRAFTABLE_SCORE_THRESHOLD = 0.55
+WATCH_SCORE_THRESHOLD = 0.35
+MARKET_SOURCE_DIR = ROOT / "data" / "market_sources"
+MOCK_DRAFT_CONSENSUS_PATH = ROOT / "data" / "mock_drafts" / "2027" / "consensus.csv"
+BOARDED_PLAYERS_PATH = ROOT / "data" / "boarded_players.csv"
+DYNASTY_POSITIONS = {"QB", "RB", "WR", "TE"}
+DYNASTY_VALUE_WEIGHTS = {1: 0.50, 2: 0.30, 3: 0.20}
+MARKET_SOURCE_DEFINITIONS = {
+    "dynastyprocess": {
+        "label": "DynastyProcess",
+        "file": "dynastyprocess.csv",
+        "kind": "open_csv",
+        "note": "Weekly expert-consensus values",
+    },
+    "fantasypros": {
+        "label": "FantasyPros",
+        "file": "fantasypros.csv",
+        "kind": "public_html",
+        "note": "Public PPR superflex dynasty consensus rankings",
+        "format": "PPR superflex",
+        "minimum_rows": 25,
+        "requires_format_metadata": True,
+    },
+    "fantasycalc": {
+        "label": "FantasyCalc",
+        "file": "fantasycalc.csv",
+        "kind": "public_api",
+        "note": "Real-trade market values · attribution required",
+        "format": "12-team full-PPR superflex",
+        "attribution": "FantasyCalc values sourced from FantasyCalc.com",
+    },
+    "dynastynerds": {
+        "label": "Dynasty Nerds",
+        "file": "dynastynerds.csv",
+        "kind": "public_html",
+        "note": "Weekly four-ranker superflex consensus",
+        "format": "superflex",
+        "requires_format_metadata": True,
+    },
+}
+
+
+def _safe_value(value: Any) -> Any:
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, (np.bool_, bool)):
+        return bool(value)
+    if isinstance(value, (np.integer, int)):
+        return int(value)
+    if isinstance(value, (np.floating, float)):
+        return None if not math.isfinite(float(value)) else float(value)
+    if isinstance(value, (pd.Timestamp,)):
+        return value.isoformat()
+    if isinstance(value, np.ndarray):
+        return [_safe_value(v) for v in value.tolist()]
+    if isinstance(value, dict):
+        return {str(key): _safe_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_safe_value(v) for v in value]
+    return value
+
+
+def _clean_record(record: dict[str, Any]) -> dict[str, Any]:
+    return {str(k): _safe_value(v) for k, v in record.items()}
+
+
+def _key(value: Any) -> str:
+    if value is None or value is pd.NA:
+        return ""
+    if isinstance(value, float) and math.isnan(value):
+        return ""
+    try:
+        return str(int(value))
+    except (TypeError, ValueError, OverflowError):
+        return str(value).strip()
+
+
+def _player_name_key(value: Any) -> str:
+    text = str(value or "").lower()
+    text = re.sub(r"\b(?:jr|sr|ii|iii|iv|v|rs|so|[2-5](?:st|nd|rd|th))\b", "", text)
+    return re.sub(r"[^a-z0-9]+", "", text)
+
+
+def _truthy(value: Any) -> bool:
+    if value is None or value is pd.NA:
+        return False
+    if isinstance(value, str):
+        return value.lower() in {"true", "1", "yes", "y"}
+    return bool(value)
+
+
+def _number(value: Any, digits: int = 1) -> float | None:
+    if value is None or value is pd.NA:
+        return None
+    try:
+        value = float(value)
+        return None if not math.isfinite(value) else round(value, digits)
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_json(path: Path, fallback: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not path.exists():
+        return fallback or {}
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return fallback or {}
+
+
+def _save_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_name(f".{path.name}.tmp")
+    temporary_path.write_text(
+        json.dumps(_safe_value(payload), indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    temporary_path.replace(path)
+
+
+class ModelStore:
+    def __init__(self) -> None:
+        self.players = pd.read_parquet(PLAYER_PATH)
+        self.players["player_id_key"] = self.players["player_id"].map(_key)
+        self.players["season"] = pd.to_numeric(self.players["season"], errors="coerce").astype("Int64")
+
+        self.linkage = pd.read_parquet(NFL_LINKAGE_PATH)
+        self.linkage["player_id_key"] = self.linkage["college_player_id"].map(_key)
+        self.nfl_season = pd.read_parquet(NFL_SEASON_PATH)
+        self.nfl_season["player_id_key"] = self.nfl_season["college_player_id"].map(_key)
+        self.nfl_career = pd.read_parquet(NFL_CAREER_PATH)
+        self.nfl_career["player_id_key"] = self.nfl_career["college_player_id"].map(_key)
+
+        self.team_names = self._load_team_names()
+        self._attach_schools(self.players)
+
+        self.model = {}
+        for season, directory in MODEL_DIRS.items():
+            v5_directory = ROOT / ("data/fantasy_model_v5" if season == 2025 else "data/fantasy_model_2026_v5")
+            # A V5-only install is valid. The older V2/V4 directory may have
+            # been removed after its artifacts were superseded, so do not
+            # skip the season before checking the V5 directory.
+            if not directory.exists() and not v5_directory.exists():
+                continue
+            v5_board_path = v5_directory / f"fantasy_v5_{season}_board.csv"
+            v5_prediction_path = v5_directory / "fantasy_v5_predictions.parquet"
+            v5_target_path = v5_directory / "fantasy_v5_outcome_targets.parquet"
+            v5_metrics_path = v5_directory / "fantasy_v5_metrics.json"
+            use_v5 = v5_board_path.exists() and v5_prediction_path.exists() and v5_metrics_path.exists()
+            v4_board_path = directory / f"fantasy_v4_{season}_board.csv"
+            v4_prediction_path = directory / "fantasy_v4_predictions.parquet"
+            v4_target_path = directory / "fantasy_v4_outcome_targets.parquet"
+            v4_metrics_path = directory / "fantasy_v4_metrics.json"
+            use_v4 = v4_board_path.exists() and v4_prediction_path.exists() and v4_metrics_path.exists()
+            if use_v5:
+                board_path = v5_board_path
+                prediction_path = v5_prediction_path
+                target_path = v5_target_path
+                metrics_path = v5_metrics_path
+                artifact_version = "v5"
+            else:
+                board_path = v4_board_path if use_v4 else directory / f"fantasy_v2_{season}_board.csv"
+                prediction_path = v4_prediction_path if use_v4 else directory / "fantasy_v2_loso_predictions.parquet"
+                target_path = v4_target_path if use_v4 and v4_target_path.exists() else directory / "fantasy_outcome_targets.parquet"
+                metrics_path = v4_metrics_path if use_v4 else directory / "fantasy_v2_loso_metrics.json"
+                artifact_version = "v4" if use_v4 else "v3.1"
+            self.model[season] = {
+                "board": self._load_table(board_path),
+                "predictions": self._load_table(prediction_path),
+                "targets": self._load_table(target_path),
+                "metrics": _read_json(metrics_path),
+                "artifact_version": artifact_version,
+                "post_board": pd.DataFrame(),
+                "post_predictions": pd.DataFrame(),
+                "post_metrics": {},
+                "post_draft_available": False,
+            }
+            # Keep post-draft artifacts alongside the pre-draft artifacts. The
+            # front end chooses between them explicitly so the model switch is
+            # reversible and the default board remains pre-draft V5.
+            if use_v5:
+                post_prediction_path = v5_directory / "fantasy_v5_post_draft_predictions.parquet"
+                post_board_path = v5_directory / f"fantasy_v5_{season}_post_draft_board.csv"
+                post_metrics_path = v5_directory / "fantasy_v5_post_draft_metrics.json"
+                post_predictions = self._load_table(post_prediction_path)
+                post_board = self._load_table(post_board_path)
+                self.model[season]["post_predictions"] = post_predictions
+                self.model[season]["post_board"] = post_board
+                self.model[season]["post_metrics"] = _read_json(post_metrics_path)
+                self.model[season]["post_draft_available"] = not post_board.empty
+            for key in ("board", "predictions", "targets", "post_board", "post_predictions"):
+                frame = self.model[season][key]
+                if not frame.empty and "player_id" in frame.columns:
+                    frame["player_id_key"] = frame["player_id"].map(_key)
+
+        rolling_metrics = _read_json(ROLLING_MODEL_DIR / "rolling_metrics.json")
+        rolling_predictions = self._load_table(ROLLING_MODEL_DIR / "rolling_predictions.parquet")
+        rolling_board = self._load_table(
+            ROLLING_MODEL_DIR / f"rolling_{int(rolling_metrics.get('score_season', 2026))}_board.csv"
+        )
+        rolling_snapshots = self._load_table(ROLLING_MODEL_DIR / "prospect_snapshots.parquet")
+        for frame in (rolling_board, rolling_predictions, rolling_snapshots):
+            if not frame.empty and "player_id" in frame.columns:
+                frame["player_id_key"] = frame["player_id"].map(_key)
+        self.rolling_model = {
+            "board": rolling_board,
+            "predictions": rolling_predictions,
+            "snapshots": rolling_snapshots,
+            "metrics": rolling_metrics,
+            "available": not rolling_predictions.empty,
+        }
+        wr_sidecar_metrics = _read_json(WR_SIDECAR_DIR / "wr_cluster_metrics.json")
+        wr_sidecar_predictions = self._load_table(WR_SIDECAR_DIR / "wr_cluster_current_predictions.parquet")
+        wr_sidecar_profiles = self._load_table(WR_SIDECAR_DIR / "wr_cluster_profiles.parquet")
+        wr_sidecar_summary = self._load_table(WR_SIDECAR_DIR / "wr_cluster_summary.csv")
+        for frame in (wr_sidecar_predictions, wr_sidecar_profiles, wr_sidecar_summary):
+            if not frame.empty and "player_id" in frame.columns:
+                frame["player_id_key"] = frame["player_id"].map(_key)
+        self.wr_sidecar = {
+            "predictions": wr_sidecar_predictions,
+            "profiles": wr_sidecar_profiles,
+            "summary": wr_sidecar_summary,
+            "metrics": wr_sidecar_metrics,
+            "available": not wr_sidecar_predictions.empty and not wr_sidecar_summary.empty,
+        }
+
+        self.available_model_seasons = sorted(self.model)
+        self.available_seasons = sorted(self.players["season"].dropna().astype(int).unique().tolist())
+        self.active_model = {
+            "board": self._load_table(ACTIVE_MODEL_DIR / "nfl_dynasty_board.csv"),
+            "predictions": self._load_table(ACTIVE_MODEL_DIR / "nfl_dynasty_predictions.parquet"),
+            "metrics": _read_json(ACTIVE_MODEL_DIR / "nfl_dynasty_metrics.json"),
+        }
+        for key in ("board", "predictions"):
+            frame = self.active_model[key]
+            if not frame.empty and "player_id" in frame.columns:
+                frame["player_id_key"] = frame["player_id"].map(_key)
+        self.mock_draft_consensus = self._load_mock_draft_consensus()
+        self._inactive_nfl_cache: dict[int, pd.DataFrame] = {}
+        self._active_dynasty_cache: pd.DataFrame | None = None
+        self._prospect_dynasty_cache: dict[tuple[int, str], pd.DataFrame] = {}
+        self._manager_universe_cache: dict[tuple[int, str, int], pd.DataFrame] = {}
+        self._market_source_cache: dict[str, tuple[int, pd.DataFrame]] = {}
+
+    @staticmethod
+    def league_state() -> dict[str, Any]:
+        state = _read_json(LEAGUE_STATE_PATH)
+        return {
+            "exists": bool(state),
+            "path": LEAGUE_STATE_PATH.name,
+            "state": state or None,
+        }
+
+    @staticmethod
+    def save_league_state(payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("League state must be a JSON object.")
+        if not isinstance(payload.get("teams"), list) or not payload["teams"]:
+            raise ValueError("League state needs a non-empty teams array.")
+        saved_at = pd.Timestamp.utcnow().isoformat()
+        state = {**payload, "savedAt": saved_at, "version": 1}
+        _save_json(LEAGUE_STATE_PATH, state)
+        return {"saved": True, "path": LEAGUE_STATE_PATH.name, "saved_at": saved_at}
+
+    @staticmethod
+    def _load_table(path: Path) -> pd.DataFrame:
+        if not path.exists():
+            return pd.DataFrame()
+        return pd.read_csv(path) if path.suffix == ".csv" else pd.read_parquet(path)
+
+    def _load_team_names(self) -> dict[str, str]:
+        names: dict[str, str] = {}
+        for path in sorted((ROOT / "data" / "source").glob("espn_cfb_*/rosters.parquet")):
+            try:
+                frame = pd.read_parquet(path, columns=["team_id", "team_display_name", "team_name"])
+            except Exception:
+                continue
+            for _, row in frame.drop_duplicates("team_id").iterrows():
+                team_id = _key(row.get("team_id"))
+                name = row.get("team_display_name") or row.get("team_name")
+                if team_id and name is not None and str(name) != "nan":
+                    names[team_id] = str(name)
+        return names
+
+    def _load_mock_draft_consensus(self) -> pd.DataFrame:
+        frame = self._load_table(MOCK_DRAFT_CONSENSUS_PATH)
+        required = {"athlete_name", "position", "mock_adp_mean", "mock_pick_min", "mock_pick_max"}
+        if frame.empty or not required.issubset(frame.columns):
+            return pd.DataFrame()
+        out = frame.copy()
+        out["name_key"] = out["athlete_name"].map(_player_name_key)
+        out["position"] = out["position"].astype(str).str.upper()
+        for column in ("source_count", "mock_adp_mean", "mock_adp_median", "mock_pick_min", "mock_pick_max"):
+            if column in out.columns:
+                out[column] = pd.to_numeric(out[column], errors="coerce")
+        return out.drop_duplicates(["name_key", "position"])
+
+    def _load_boarded_players(self) -> pd.DataFrame:
+        """Load the user-editable prospect allowlist used by the Boarded filter."""
+        columns = ["prospect_season", "player_id", "athlete_name", "position", "notes"]
+        if not BOARDED_PLAYERS_PATH.exists():
+            return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
+        try:
+            frame = pd.read_csv(BOARDED_PLAYERS_PATH)
+        except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
+            return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
+        if frame.empty:
+            return pd.DataFrame(columns=columns + ["player_id_key", "name_key"])
+        if "prospect_season" not in frame.columns:
+            frame["prospect_season"] = frame.get("season")
+        if "athlete_name" not in frame.columns:
+            frame["athlete_name"] = frame.get("name", "")
+        for column in columns:
+            if column not in frame.columns:
+                frame[column] = ""
+        frame["prospect_season"] = pd.to_numeric(frame["prospect_season"], errors="coerce")
+        frame["player_id_key"] = frame["player_id"].map(_key)
+        frame["name_key"] = frame["athlete_name"].map(_player_name_key)
+        frame["position"] = frame["position"].fillna("").astype(str).str.upper().str.strip()
+        return frame[columns + ["player_id_key", "name_key"]].copy()
+
+    def _apply_boarded_filter(self, frame: pd.DataFrame, season: int) -> pd.DataFrame:
+        """Mark rows included in the editable allowlist without changing model values."""
+        out = frame.copy()
+        out["is_boarded"] = False
+        if out.empty:
+            return out
+        allowlist = self._load_boarded_players()
+        if allowlist.empty:
+            return out
+        allowlist = allowlist[
+            allowlist["prospect_season"].isna() | allowlist["prospect_season"].eq(season)
+        ]
+        if allowlist.empty:
+            return out
+        out["player_id_key"] = out["player_id"].map(_key)
+        out["name_key"] = out["athlete_name"].map(_player_name_key)
+        out["position_key"] = out.get("final_position", out.get("position", "")).astype(str).str.upper().str.strip()
+        id_keys = set(allowlist.loc[allowlist["player_id_key"].ne(""), "player_id_key"])
+        wildcard_names = set(allowlist.loc[
+            allowlist["name_key"].ne("") & allowlist["position"].eq(""), "name_key"
+        ])
+        positioned = allowlist[
+            allowlist["name_key"].ne("") & allowlist["position"].ne("")
+        ]
+        positioned_names = set(zip(positioned["name_key"], positioned["position"]))
+        out["is_boarded"] = out["player_id_key"].isin(id_keys) | out["name_key"].isin(wildcard_names)
+        if positioned_names:
+            positioned_mask = pd.Series(
+                [
+                    (name, position) in positioned_names
+                    for name, position in zip(out["name_key"], out["position_key"])
+                ],
+                index=out.index,
+            )
+            out["is_boarded"] = out["is_boarded"] | positioned_mask
+        return out.drop(columns=["name_key", "position_key"], errors="ignore")
+
+    def _attach_schools(self, frame: pd.DataFrame) -> pd.DataFrame:
+        frame["school"] = frame["team_id"].map(lambda value: self.team_names.get(_key(value), "Unknown school"))
+        return frame
+
+    @staticmethod
+    def _production_column(position: str) -> str:
+        return {
+            "QB": "pass_yards",
+            "RB": "rush_yards",
+            "WR": "receiving_yards",
+            "TE": "receiving_yards",
+        }.get(position, "receiving_yards")
+
+    def _school_context(self, season: int | None = None) -> pd.DataFrame:
+        frame = self.players.copy()
+        if season is not None:
+            frame = frame[frame["season"] <= season]
+        frame = frame.sort_values(["player_id_key", "season"])
+        latest = frame.groupby("player_id_key", as_index=False).tail(1)
+        return latest[["player_id_key", "team_id", "school", "position", "athlete_name"]].drop_duplicates("player_id_key")
+
+    def _context_for_ids(self, ids: set[str], season: int | None = None) -> pd.DataFrame:
+        context = self._school_context(season)
+        return context[context["player_id_key"].isin(ids)]
+
+    def _attach_context(self, frame: pd.DataFrame, season: int | None = None) -> pd.DataFrame:
+        if frame.empty:
+            return frame.copy()
+        context = self._school_context(season)
+        out = frame.copy()
+        if "player_id_key" not in out:
+            out["player_id_key"] = out["player_id"].map(_key)
+        out = out.drop(columns=[c for c in ["team_id", "school"] if c in out.columns], errors="ignore")
+        return out.merge(context[["player_id_key", "team_id", "school"]], on="player_id_key", how="left")
+
+    def _prospect_row(self, row: pd.Series, season: int, rank: int | None = None) -> dict[str, Any]:
+        position = str(row.get("final_position") or row.get("position") or "")
+        grade = row.get("fantasy_grade_active", row.get("fantasy_grade_absolute"))
+        disagreement = row.get("prediction_disagreement_3yr")
+        projection = row.get("post_draft_board_score_3yr", row.get("primary_board_score_3yr"))
+        if projection is None or pd.isna(projection):
+            projection = row.get(
+                "predicted_post_draft_3yr",
+                row.get("predicted_hgb_hurdle_3yr", row.get("predicted_blend_hurdle_3yr")),
+            )
+        if rank is None or pd.isna(rank):
+            rank = row.get("board_rank")
+        return _clean_record({
+            "player_id": row.get("player_id"),
+            "athlete_name": row.get("athlete_name"),
+            "school": row.get("school") or "Unknown school",
+            "team_id": row.get("team_id"),
+            "position": position,
+            "class_season": row.get("class_season") or season,
+            "final_season": row.get("final_season") or season,
+            "snapshot_season": row.get("season", row.get("final_season")),
+            "snapshot_label": row.get("snapshot_label"),
+            "college_year": row.get("college_year"),
+            "model_stage": row.get("model_stage"),
+            "roster_experience_years": row.get("roster_experience_years"),
+            "experience_gap": row.get("experience_gap"),
+            "is_snapshot_model": row.get("is_snapshot_model", False),
+            "board_rank": rank,
+            "active_rank": row.get("active_rank"),
+            "rank_scope": row.get("rank_scope"),
+            "combined_board_score": row.get("combined_board_score"),
+            "combined_rank_driver": row.get("combined_rank_driver"),
+            "positional_dominance_score": row.get("positional_dominance_score"),
+            "is_boarded": row.get("is_boarded", False),
+            "board_tier": row.get("board_tier") or "Watch",
+            "board_eligible": row.get("board_eligible"),
+            "fantasy_grade_absolute": row.get("fantasy_grade_absolute", grade),
+            "fantasy_grade_cohort": row.get("fantasy_grade_cohort"),
+            "fantasy_grade_combined": row.get("fantasy_grade_combined"),
+            "fantasy_grade_active": grade,
+            "fantasy_grade_risk_adjusted": row.get("fantasy_grade_risk_adjusted", row.get("fantasy_grade_absolute")),
+            "fantasy_grade_confidence_adjusted": row.get("fantasy_grade_confidence_adjusted"),
+            "grade_reference": row.get("grade_reference"),
+            "fantasy_grade_outcome_reference": row.get("fantasy_grade_outcome_reference"),
+            "fantasy_grade_ceiling": row.get("fantasy_grade_ceiling"),
+            "rolling_raw_score_3yr": row.get("rolling_raw_score_3yr"),
+            "predicted_snapshot_conditional_ppg_3yr": row.get("predicted_snapshot_conditional_ppg_3yr"),
+            "predicted_snapshot_expected_ppg_3yr": row.get("predicted_snapshot_expected_ppg_3yr"),
+            "predicted_snapshot_conditional_games_3yr": row.get("predicted_snapshot_conditional_games_3yr"),
+            "predicted_snapshot_expected_3yr": row.get("predicted_snapshot_expected_3yr"),
+            "predicted_snapshot_draft_adjusted_3yr": row.get("predicted_snapshot_draft_adjusted_3yr"),
+            "predicted_snapshot_ceiling_ppg_3yr": row.get("predicted_snapshot_ceiling_ppg_3yr"),
+            "predicted_snapshot_ceiling_3yr": row.get("predicted_snapshot_ceiling_3yr"),
+            "confidence_factor": row.get("confidence_factor"),
+            "probability_hgb_drafted": row.get("probability_hgb_drafted"),
+            "draftability_score": row.get("draftability_score"),
+            "draftability_sample_confidence": row.get("draftability_sample_confidence"),
+            "draftability_status": row.get("draftability_status"),
+            "draftability_sample_games_min": row.get("draftability_sample_games_min"),
+            "stage_shrinkage_weight": row.get("stage_shrinkage_weight"),
+            "stage_observed_rows": row.get("stage_observed_rows"),
+            "experience_gap_shrinkage_weight": row.get("experience_gap_shrinkage_weight"),
+            "experience_gap_reference_rows": row.get("experience_gap_reference_rows"),
+            "annual_weight_y1": row.get("annual_weight_y1"),
+            "annual_weight_y2": row.get("annual_weight_y2"),
+            "annual_weight_y3": row.get("annual_weight_y3"),
+            "probability_hgb_hurdle_entry_3yr": row.get("probability_hgb_hurdle_entry_3yr"),
+            "probability_hgb_useful_y3": row.get("probability_hgb_useful_y3"),
+            "stage_model_fallback": row.get("stage_model_fallback"),
+            "height_in": row.get("height_in"),
+            "weight_lbs": row.get("weight_lbs"),
+            "age_at_snapshot": row.get("age_at_snapshot"),
+            "age_minus_22": row.get("age_minus_22"),
+            "team_pass_rate": row.get("team_pass_rate"),
+            "team_opportunity_per_game": row.get("team_opportunity_per_game"),
+            "team_fpi": row.get("team_fpi"),
+            "team_epa_offense": row.get("team_epa_offense"),
+            "team_epa_defense": row.get("team_epa_defense"),
+            "team_fpi_missing": row.get("team_fpi_missing"),
+            "current_team_count": row.get("current_team_count"),
+            "current_transfer_flag": row.get("current_transfer_flag"),
+            "career_transfer_seasons": row.get("career_transfer_seasons"),
+            "current_games": row.get("current_games"),
+            "current_opportunity": row.get("current_opportunity"),
+            "current_opportunity_per_game": row.get("current_opportunity_per_game"),
+            "current_fp_per_game": row.get("current_fp_per_game"),
+            "career_fp_per_game": row.get("career_fp_per_game"),
+            "pass_attempts": row.get("pass_attempts"),
+            "pass_play_count": row.get("pass_play_count"),
+            "pass_explosive_count": row.get("pass_explosive_count"),
+            "pass_yards": row.get("pass_yards"),
+            "pass_touchdowns": row.get("pass_touchdowns"),
+            "rush_attempts": row.get("rush_attempts"),
+            "rush_play_count": row.get("rush_play_count"),
+            "rush_explosive_count": row.get("rush_explosive_count"),
+            "rush_yards": row.get("rush_yards"),
+            "rush_touchdowns": row.get("rush_touchdowns"),
+            "targets": row.get("targets"),
+            "target_play_count": row.get("target_play_count"),
+            "reception_explosive_count": row.get("reception_explosive_count"),
+            "receptions": row.get("receptions"),
+            "receiving_yards": row.get("receiving_yards"),
+            "receiving_touchdowns": row.get("receiving_touchdowns"),
+            "current_fp_share": row.get("current_fp_share"),
+            "career_fp_share": row.get("career_fp_share"),
+            "current_team_opportunity_share": row.get("current_team_opportunity_share"),
+            "career_team_opportunity_share": row.get("career_team_opportunity_share"),
+            "current_pass_yard_share": row.get("current_pass_yard_share"),
+            "current_rush_yard_share": row.get("current_rush_yard_share"),
+            "current_receiving_yard_share": row.get("current_receiving_yard_share"),
+            "share_trend": row.get("share_trend"),
+            "current_adj_epa_per_opportunity": row.get("current_adj_epa_per_opportunity"),
+            "career_adj_epa_per_opportunity": row.get("career_adj_epa_per_opportunity"),
+            "current_yards_per_attempt": row.get("current_yards_per_attempt"),
+            "current_yards_per_carry": row.get("current_yards_per_carry"),
+            "current_yards_per_target": row.get("current_yards_per_target"),
+            "current_yards_per_opportunity": row.get("current_yards_per_opportunity"),
+            "current_completion_rate": row.get("current_completion_rate"),
+            "current_catch_rate": row.get("current_catch_rate"),
+            "current_pass_epa_per_play": row.get("current_pass_epa_per_play"),
+            "current_rush_epa_per_play": row.get("current_rush_epa_per_play"),
+            "current_receiving_epa_per_play": row.get("current_receiving_epa_per_play"),
+            "current_position_epa_per_play": row.get("current_position_epa_per_play"),
+            "current_explosive_plays": row.get("current_explosive_plays"),
+            "current_explosive_denominator": row.get("current_explosive_denominator"),
+            "current_explosive_rate": row.get("current_explosive_rate"),
+            "team_pass_rate": row.get("team_pass_rate"),
+            "team_opportunity_per_game": row.get("team_opportunity_per_game"),
+            "opponent_fpi_current": row.get("opponent_fpi_current"),
+            "opponent_def_efficiency_current": row.get("opponent_def_efficiency_current"),
+            "recruiting_composite": row.get("recruiting_composite"),
+            "recruiting_stars": row.get("recruiting_stars"),
+            "recruiting_national_rank": row.get("recruiting_national_rank"),
+            "recruiting_missing": row.get("recruiting_missing"),
+            "primary_board_model": row.get("primary_board_model"),
+            "primary_board_score_3yr": projection,
+            "board_signal": row.get("board_signal"),
+            "uncertainty_band": row.get("uncertainty_band"),
+            "predicted_hgb_hurdle_3yr": row.get("predicted_hgb_hurdle_3yr"),
+            "predicted_hgb_hurdle_y1": row.get("predicted_hgb_hurdle_y1"),
+            "predicted_hgb_hurdle_y2": row.get("predicted_hgb_hurdle_y2"),
+            "predicted_hgb_hurdle_y3": row.get("predicted_hgb_hurdle_y3"),
+            "predicted_hgb_active_y1": row.get("predicted_hgb_active_y1"),
+            "predicted_hgb_active_y2": row.get("predicted_hgb_active_y2"),
+            "predicted_hgb_active_y3": row.get("predicted_hgb_active_y3"),
+            "predicted_hgb_active_3yr": row.get("predicted_hgb_active_3yr"),
+            "predicted_profile_adjusted_3yr": row.get("predicted_profile_adjusted_3yr"),
+            "predicted_profile_adjusted_hurdle_y1": row.get("predicted_profile_adjusted_hurdle_y1"),
+            "predicted_profile_adjusted_hurdle_y2": row.get("predicted_profile_adjusted_hurdle_y2"),
+            "predicted_profile_adjusted_hurdle_y3": row.get("predicted_profile_adjusted_hurdle_y3"),
+            "risk_adjusted_score_3yr": row.get("risk_adjusted_score_3yr", row.get("predicted_calibrated_hurdle_3yr")),
+            "probability_profile_adjusted_entry_y1": row.get("probability_profile_adjusted_entry_y1"),
+            "profile_entry_prior_weight": row.get("profile_entry_prior_weight"),
+            "profile_entry_adjustment_factor": row.get("profile_entry_adjustment_factor"),
+            "fantasy_grade_profile_adjusted": row.get("fantasy_grade_profile_adjusted"),
+            "probability_hgb_drafted": row.get("probability_hgb_drafted"),
+            "probability_draft_blend_entry_y1": row.get("probability_draft_blend_entry_y1"),
+            "probability_draft_adjusted_entry_y1": row.get("probability_draft_adjusted_entry_y1"),
+            "draftability_prior_weight": row.get("draftability_prior_weight"),
+            "draftability_combination": row.get("draftability_combination"),
+            "draftability_adjustment_factor": row.get("draftability_adjustment_factor"),
+            "predicted_draft_adjusted_3yr": row.get("predicted_draft_adjusted_3yr"),
+            "predicted_draft_adjusted_hurdle_y1": row.get("predicted_draft_adjusted_hurdle_y1"),
+            "predicted_draft_adjusted_hurdle_y2": row.get("predicted_draft_adjusted_hurdle_y2"),
+            "predicted_draft_adjusted_hurdle_y3": row.get("predicted_draft_adjusted_hurdle_y3"),
+            "fantasy_grade_draft_adjusted": row.get("fantasy_grade_draft_adjusted"),
+            "draft_year": row.get("draft_year"),
+            "draft_round": row.get("draft_round"),
+            "draft_pick": row.get("draft_pick"),
+            "draft_capital_score": row.get("draft_capital_score"),
+            "post_draft_status": row.get("post_draft_status"),
+            "post_draft_available": row.get("post_draft_available"),
+            "probability_post_draft_entry_y1": row.get("probability_post_draft_entry_y1"),
+            "probability_post_draft_useful_y3": row.get("probability_post_draft_useful_y3"),
+            "predicted_post_draft_raw_y1": row.get("predicted_post_draft_raw_y1"),
+            "predicted_post_draft_raw_y2": row.get("predicted_post_draft_raw_y2"),
+            "predicted_post_draft_raw_y3": row.get("predicted_post_draft_raw_y3"),
+            "predicted_post_draft_y1": row.get("predicted_post_draft_y1"),
+            "predicted_post_draft_y2": row.get("predicted_post_draft_y2"),
+            "predicted_post_draft_y3": row.get("predicted_post_draft_y3"),
+            "predicted_post_draft_3yr": row.get("predicted_post_draft_3yr"),
+            "post_draft_multiplier": row.get("post_draft_multiplier"),
+            "fantasy_grade_post_draft": row.get("fantasy_grade_post_draft"),
+            "post_draft_rank": row.get("post_draft_rank"),
+            "predicted_calibrated_hurdle_3yr_unbounded": row.get("predicted_calibrated_hurdle_3yr_unbounded"),
+            "calibration_extrapolation_ratio": row.get("calibration_extrapolation_ratio"),
+            "calibration_bound_flag": row.get("calibration_bound_flag"),
+            "predicted_hgb_ceiling_y1": row.get("predicted_hgb_ceiling_y1"),
+            "predicted_hgb_ceiling_y2": row.get("predicted_hgb_ceiling_y2"),
+            "predicted_hgb_ceiling_y3": row.get("predicted_hgb_ceiling_y3"),
+            "predicted_blend_hurdle_3yr": row.get("predicted_blend_hurdle_3yr"),
+            "predicted_confidence_adjusted_3yr": row.get("predicted_confidence_adjusted_3yr"),
+            "confidence_penalty": row.get("confidence_penalty"),
+            "predicted_calibrated_hurdle_3yr": row.get("predicted_calibrated_hurdle_3yr"),
+            "prediction_disagreement_3yr": disagreement,
+            "prediction_disagreement_pct": row.get("prediction_disagreement_pct"),
+            "probability_hgb_hurdle_entry_y1": row.get("probability_hgb_hurdle_entry_y1"),
+            "probability_hgb_hurdle_entry_y2": row.get("probability_hgb_hurdle_entry_y2"),
+            "probability_hgb_hurdle_entry_y3": row.get("probability_hgb_hurdle_entry_y3"),
+            "probability_hgb_hurdle_useful_y1": row.get("probability_hgb_hurdle_useful_y1"),
+            "probability_hgb_hurdle_useful_y2": row.get("probability_hgb_hurdle_useful_y2"),
+            "probability_hgb_hurdle_useful_y3": row.get("probability_hgb_hurdle_useful_y3"),
+            "probability_hgb_useful_if_active_y1": row.get("probability_hgb_useful_if_active_y1"),
+            "probability_hgb_useful_if_active_y2": row.get("probability_hgb_useful_if_active_y2"),
+            "probability_hgb_useful_if_active_y3": row.get("probability_hgb_useful_if_active_y3"),
+            "probability_blend_hurdle_entry_y1": row.get("probability_blend_hurdle_entry_y1"),
+            "probability_blend_hurdle_useful_y1": row.get("probability_blend_hurdle_useful_y1"),
+            "college_seasons": row.get("college_seasons"),
+            "first_college_season": row.get("first_college_season"),
+            "experience_display_value": row.get("experience_display_value"),
+            "experience_years": row.get("experience_years"),
+            "draft_eligibility_source": row.get("draft_eligibility_source"),
+            "role_archetype": row.get("role_archetype"),
+            "role_ood_flag": row.get("role_ood_flag"),
+            "profile_cluster": row.get("profile_cluster"),
+            "profile_min_distance": row.get("profile_min_distance"),
+            "profile_support_n": row.get("profile_support_n"),
+            "profile_outcome_n": row.get("profile_outcome_n"),
+            "profile_3yr_mean": row.get("profile_3yr_mean"),
+            "profile_nfl_entry_y1": row.get("profile_nfl_entry_y1"),
+            "profile_useful_y3": row.get("profile_useful_y3"),
+            "profile_prior_entry_y1": row.get("profile_prior_entry_y1"),
+            "profile_prior_useful_y3": row.get("profile_prior_useful_y3"),
+            "profile_prior_3yr_mean": row.get("profile_prior_3yr_mean"),
+            "profile_prior_support_n": row.get("profile_prior_support_n"),
+            "final_pass_yard_share": row.get("final_pass_yard_share"),
+            "final_pass_touchdown_share": row.get("final_pass_touchdown_share"),
+            "final_rush_touchdown_share": row.get("final_rush_touchdown_share"),
+            "final_receiving_touchdown_share": row.get("final_receiving_touchdown_share"),
+            "final_team_pass_yards": row.get("final_team_pass_yards"),
+            "final_team_pass_touchdowns": row.get("final_team_pass_touchdowns"),
+            "final_team_rush_yards": row.get("final_team_rush_yards"),
+            "final_team_rush_touchdowns": row.get("final_team_rush_touchdowns"),
+            "final_team_receiving_yards": row.get("final_team_receiving_yards"),
+            "final_team_receiving_touchdowns": row.get("final_team_receiving_touchdowns"),
+            "career_pass_yard_share": row.get("career_pass_yard_share"),
+            "career_receiving_yard_share": row.get("career_receiving_yard_share"),
+            "last_two_pass_yard_share": row.get("last_two_pass_yard_share"),
+            "last_two_receiving_yard_share": row.get("last_two_receiving_yard_share"),
+            "final_pass_yard_share_change": row.get("final_pass_yard_share_change"),
+            "final_receiving_yard_share_change": row.get("final_receiving_yard_share_change"),
+            "profile_ood_flag": row.get("profile_ood_flag"),
+            "shallow_history_flag": row.get("shallow_history_flag"),
+            "has_nfl_identity": row.get("has_nfl_identity"),
+            "height_in": row.get("height_in"),
+            "weight_lbs": row.get("weight_lbs"),
+            "age_at_final": row.get("age_at_final"),
+            "model_age_at_final": row.get("model_age_at_final", row.get("age_at_final")),
+            "age_at_final_imputed_flag": row.get("age_at_final_imputed_flag"),
+            "first_college_age_est": row.get("first_college_age_est"),
+            "peak_college_age_est": row.get("peak_college_age_est"),
+            "early_college_fp_per_game": row.get("early_college_fp_per_game"),
+            "college_fp_rate_slope": row.get("college_fp_rate_slope"),
+            "age_minus_22": row.get("age_minus_22"),
+            "age_adjusted_early_fp_rate": row.get("age_adjusted_early_fp_rate"),
+            "age_adjusted_final_fp_rate": row.get("age_adjusted_final_fp_rate"),
+            "age_adjusted_peak_fp_rate": row.get("age_adjusted_peak_fp_rate"),
+            "age_adjusted_last_two_fp_rate": row.get("age_adjusted_last_two_fp_rate"),
+        })
+
+    def _artifact(self, season: int, model_mode: str = "pre_draft") -> dict[str, Any]:
+        model = self.model.get(season, {})
+        requested = model_mode if model_mode in {"pre_draft", "post_draft"} else "pre_draft"
+        post_available = bool(model.get("post_draft_available"))
+        use_post = requested == "post_draft" and post_available
+        return {
+            "board": model.get("post_board" if use_post else "board", pd.DataFrame()),
+            "predictions": model.get("post_predictions" if use_post else "predictions", pd.DataFrame()),
+            "targets": model.get("targets", pd.DataFrame()),
+            "metrics": model.get("post_metrics" if use_post else "metrics", {}),
+            "requested_mode": requested,
+            "effective_mode": "post_draft" if use_post else "pre_draft",
+            "post_draft_available": post_available,
+        }
+
+    def model_summary(self, season: int, model_mode: str = "pre_draft") -> dict[str, Any]:
+        artifact = self._artifact(season, model_mode)
+        board = artifact["board"]
+        metrics = artifact["metrics"]
+        by_position = board["final_position"].value_counts().to_dict() if not board.empty and "final_position" in board else {}
+        by_tier = board["board_tier"].value_counts().to_dict() if not board.empty and "board_tier" in board else {}
+        by_signal = board["board_signal"].value_counts().to_dict() if not board.empty and "board_signal" in board else {}
+        by_uncertainty = board["uncertainty_band"].value_counts().to_dict() if not board.empty and "uncertainty_band" in board else {}
+        active_grade = pd.to_numeric(board.get("fantasy_grade_active"), errors="coerce") if "fantasy_grade_active" in board else pd.Series(dtype=float)
+        risk_score = pd.to_numeric(board.get("risk_adjusted_score_3yr"), errors="coerce") if "risk_adjusted_score_3yr" in board else pd.Series(dtype=float)
+        active_score = pd.to_numeric(board.get("conditional_active_score_3yr"), errors="coerce") if "conditional_active_score_3yr" in board else pd.Series(dtype=float)
+        entry_column = "probability_post_draft_entry_y1" if artifact["effective_mode"] == "post_draft" and "probability_post_draft_entry_y1" in board else "probability_draft_adjusted_entry_y1" if "probability_draft_adjusted_entry_y1" in board else "probability_profile_adjusted_entry_y1"
+        entry = pd.to_numeric(board.get(entry_column), errors="coerce") if entry_column in board else pd.Series(dtype=float)
+        ceiling_grade = pd.to_numeric(board.get("fantasy_grade_ceiling"), errors="coerce") if "fantasy_grade_ceiling" in board else pd.Series(dtype=float)
+        return _clean_record({
+            "season": season,
+            "model_mode_requested": artifact["requested_mode"],
+            "model_mode_effective": artifact["effective_mode"],
+            "model_mode_available": artifact["post_draft_available"],
+            "model_version": metrics.get("model_version", "fantasy production model"),
+            "primary_board_model": metrics.get("primary_board_model", "calibrated consensus"),
+            "board_rows": len(board),
+            "board_rows_by_position": by_position,
+            "board_rows_by_tier": by_tier,
+            "board_rows_by_signal": by_signal,
+            "board_rows_by_uncertainty": by_uncertainty,
+            "board_averages": {
+                "active_grade": active_grade.mean() if not active_grade.empty else None,
+                "risk_adjusted_score_3yr": risk_score.mean() if not risk_score.empty else None,
+                "conditional_active_score_3yr": active_score.mean() if not active_score.empty else None,
+                "entry_y1": entry.mean() if not entry.empty else None,
+                "ceiling_grade": ceiling_grade.mean() if not ceiling_grade.empty else None,
+            },
+            "candidate_rows": metrics.get("candidate_rows"),
+            "training_rows": metrics.get("training_rows"),
+            "training_classes": metrics.get("training_classes", []),
+            "absolute_grade_board_min": metrics.get("absolute_grade_board_min", metrics.get("board_grade_min")),
+            "artifact_version": "v5-post-draft" if artifact["effective_mode"] == "post_draft" else self.model.get(season, {}).get("artifact_version", "v3.1"),
+            "calibration": metrics.get("calibration", []),
+        })
+
+    def rolling_summary(self, season: int, snapshot_stage: str = "latest") -> dict[str, Any]:
+        metrics = self.rolling_model.get("metrics", {})
+        frame = self._rolling_predictions_for_view(season, snapshot_stage)
+        by_position = frame["position"].value_counts().to_dict() if not frame.empty and "position" in frame else {}
+        by_tier = frame["board_tier"].value_counts().to_dict() if not frame.empty and "board_tier" in frame else {}
+        return _clean_record({
+            "season": season,
+            "model_mode_requested": "rolling",
+            "model_mode_effective": "rolling",
+            "model_mode_available": True,
+            "model_version": metrics.get("model_version", "rolling snapshot model"),
+            "primary_board_model": metrics.get("model_version", "rolling_snapshot_stage_specific_ppg_hurdle_v5_cohort_calibrated"),
+            "board_rows": int(len(frame)),
+            "board_rows_by_position": by_position,
+            "board_rows_by_tier": by_tier,
+            "candidate_rows": metrics.get("score_rows"),
+            "training_rows": metrics.get("training_rows"),
+            "artifact_version": "rolling-snapshot-v5-cohort-calibrated",
+            "snapshot_stage": self._normalize_snapshot_stage(snapshot_stage),
+            "backtest": metrics.get("backtest", []),
+            "backtest_summary": metrics.get("backtest_summary", {}),
+            "fallback_rate": metrics.get("fallback_rate"),
+        })
+
+    @staticmethod
+    def _normalize_snapshot_stage(snapshot_stage: str) -> str:
+        stage = str(snapshot_stage or "latest").lower()
+        if stage == "latest":
+            return stage
+        stage_map = {"freshman": 1, "sophomore": 2, "junior": 3, "senior": 4}
+        stage_value = stage_map.get(stage)
+        if stage_value is None:
+            try:
+                stage_value = int(stage)
+            except ValueError:
+                return "latest"
+        return str(stage_value) if stage_value > 0 else "latest"
+
+    def _rolling_predictions_for_view(self, season: int, snapshot_stage: str = "latest") -> pd.DataFrame:
+        if not self.rolling_model.get("available"):
+            return pd.DataFrame()
+        score_season = int(self.rolling_model.get("metrics", {}).get("score_season", 0) or 0)
+        if season != score_season:
+            return pd.DataFrame()
+        frame = self.rolling_model["predictions"].copy()
+        if frame.empty:
+            return frame
+        stage = self._normalize_snapshot_stage(snapshot_stage)
+        if stage == "latest":
+            frame = (
+                frame.sort_values(["player_id", "season"])
+                .groupby("player_id", as_index=False)
+                .tail(1)
+            )
+        else:
+            frame = frame[pd.to_numeric(frame["college_year"], errors="coerce").eq(int(stage))].copy()
+        if "draftability_score" not in frame.columns and {"probability_hgb_drafted", "confidence_factor"}.issubset(frame.columns):
+            draft_probability = pd.to_numeric(frame["probability_hgb_drafted"], errors="coerce").fillna(0.0).clip(0.0, 1.0)
+            sample_confidence = (
+                pd.to_numeric(frame["draftability_sample_confidence"], errors="coerce")
+                if "draftability_sample_confidence" in frame
+                else pd.Series(np.nan, index=frame.index, dtype=float)
+            )
+            if sample_confidence.isna().all():
+                # Legacy artifact fallback; refreshed rolling artifacts carry
+                # the sample-only reliability explicitly.
+                sample_confidence = pd.to_numeric(frame["confidence_factor"], errors="coerce").fillna(0.0).clip(0.0, 1.0)
+            frame["draftability_sample_confidence"] = sample_confidence.fillna(0.0).clip(0.0, 1.0)
+            frame["draftability_score"] = (draft_probability * frame["draftability_sample_confidence"]).clip(0.0, 1.0)
+            current_games = pd.to_numeric(frame.get("current_games", 0.0), errors="coerce").fillna(0.0)
+            frame["draftability_status"] = np.select(
+                [
+                    current_games.lt(DRAFTABILITY_SAMPLE_GAMES),
+                    frame["draftability_score"].ge(DRAFTABLE_SCORE_THRESHOLD),
+                    frame["draftability_score"].ge(WATCH_SCORE_THRESHOLD),
+                ],
+                ["Developmental sample", "Draftable signal", "Watch / developing"],
+                default="Low draftability signal",
+            )
+            frame["draftability_sample_games_min"] = DRAFTABILITY_SAMPLE_GAMES
+        return frame.reset_index(drop=True)
+
+    def _current_predictions(self, season: int, model_mode: str = "pre_draft") -> pd.DataFrame:
+        predictions = self._artifact(season, model_mode)["predictions"].copy()
+        if predictions.empty:
+            return predictions
+        if "prediction_set" in predictions.columns:
+            current = predictions[predictions["prediction_set"].astype(str).str.lower().eq("current_class")]
+            if not current.empty:
+                predictions = current
+        if "current_prospect_eligible" in predictions.columns:
+            eligible = predictions[predictions["current_prospect_eligible"].map(_truthy)]
+            if not eligible.empty:
+                predictions = eligible
+        return predictions
+
+    def _wr_sidecar_for_player(self, player_id: str, season: int) -> dict[str, Any] | None:
+        if not self.wr_sidecar.get("available"):
+            return None
+        predictions = self.wr_sidecar["predictions"]
+        rows = predictions[predictions["player_id"].map(_key).eq(_key(player_id))].copy()
+        if "class_season" in rows.columns:
+            rows = rows[pd.to_numeric(rows["class_season"], errors="coerce").eq(int(season))]
+        if rows.empty:
+            return None
+        row = rows.iloc[-1]
+        cluster_id = pd.to_numeric(row.get("wr_cluster_id"), errors="coerce")
+        summary = self.wr_sidecar["summary"]
+        cluster_row = pd.DataFrame()
+        if pd.notna(cluster_id) and "cluster_id" in summary.columns:
+            cluster_row = summary[pd.to_numeric(summary["cluster_id"], errors="coerce").eq(float(cluster_id))]
+        label_map = {}
+        if {"cluster_id", "cluster_label"}.issubset(summary.columns):
+            label_map = {
+                int(value): label
+                for value, label in zip(summary["cluster_id"], summary["cluster_label"])
+                if pd.notna(value)
+            }
+        probability_columns = [
+            column for column in rows.columns
+            if str(column).startswith("wr_cluster_probability_")
+        ]
+        cluster_probabilities = []
+        for column in sorted(
+            probability_columns,
+            key=lambda value: int(str(value).rsplit("_", 1)[-1]),
+        ):
+            probability_cluster_id = int(str(column).rsplit("_", 1)[-1])
+            cluster_probabilities.append({
+                "cluster_id": probability_cluster_id,
+                "label": label_map.get(probability_cluster_id, f"WR profile {probability_cluster_id + 1}"),
+                "probability": row.get(column),
+            })
+        historical_comps = []
+        profiles = self.wr_sidecar.get("profiles", pd.DataFrame())
+        profile_features = [
+            column for column in self.wr_sidecar.get("metrics", {}).get("profile_features", [])
+            if column in profiles.columns and column in rows.columns
+        ]
+        if not profiles.empty and profile_features:
+            historical = profiles[
+                profiles.get("projection_set", pd.Series("", index=profiles.index)).astype(str).eq("historical_fit")
+            ].copy()
+            if "profile_eligible" in historical.columns:
+                eligible = historical[historical["profile_eligible"].map(_truthy)]
+                if not eligible.empty:
+                    historical = eligible
+            if pd.notna(cluster_id) and "wr_cluster_id" in historical.columns:
+                same_cluster = historical[pd.to_numeric(historical["wr_cluster_id"], errors="coerce").eq(float(cluster_id))]
+                if len(same_cluster) >= 5:
+                    historical = same_cluster.copy()
+            historical_matrix = historical[profile_features].apply(pd.to_numeric, errors="coerce")
+            medians = historical_matrix.median()
+            scales = historical_matrix.std().replace(0.0, np.nan).fillna(1.0)
+            current_vector = pd.to_numeric(pd.Series({column: row.get(column) for column in profile_features}), errors="coerce")
+            current_vector = current_vector.fillna(medians)
+            distances = np.sqrt(((historical_matrix.fillna(medians) - current_vector) / scales).pow(2).mean(axis=1))
+            historical["wr_comp_distance"] = distances
+            for _, comp in historical.sort_values("wr_comp_distance").head(5).iterrows():
+                historical_comps.append({
+                    "player_id": comp.get("player_id"),
+                    "athlete_name": comp.get("athlete_name"),
+                    "class_season": comp.get("class_season"),
+                    "cluster_label": comp.get("wr_cluster_label"),
+                    "similarity_distance": comp.get("wr_comp_distance"),
+                    "future_3yr_ppr": comp.get("future_3yr_ppr"),
+                    "future_3yr_ppg": comp.get("future_3yr_ppg"),
+                    "outcome_label": "Useful" if _truthy(comp.get("useful_3yr")) else "Not useful",
+                })
+        return _clean_record({
+            **row.to_dict(),
+            "cluster_profile": cluster_row.iloc[0].to_dict() if not cluster_row.empty else {},
+            "cluster_probabilities": sorted(
+                cluster_probabilities,
+                key=lambda value: float(value["probability"] or 0.0),
+                reverse=True,
+            ),
+            "historical_comps": historical_comps,
+            "sidecar_metrics": self.wr_sidecar.get("metrics", {}),
+        })
+
+    @staticmethod
+    def _assign_prediction_ranks(
+        frame: pd.DataFrame,
+        model_mode: str = "pre_draft",
+        combined: bool = False,
+    ) -> pd.DataFrame:
+        """Give every eligible prediction a position rank, including watch-list rows.
+
+        The generated board only writes ranks for players above its board cutoff.
+        The full prediction artifact still has model scores for the remaining
+        eligible players, so use those scores to provide a continuous rank when
+        the user is viewing all eligible or boarded-only players.
+        """
+        out = frame.copy()
+        if out.empty:
+            return out
+        position_values = out["final_position"] if "final_position" in out.columns else out.get("position", pd.Series("", index=out.index))
+        position = position_values.astype(str).str.upper().str.strip()
+        def numeric_column(name: str) -> pd.Series:
+            if name not in out.columns:
+                return pd.Series(np.nan, index=out.index, dtype=float)
+            return pd.to_numeric(out[name], errors="coerce")
+
+        if model_mode == "post_draft" and "post_draft_board_score_3yr" in out.columns:
+            board_score = numeric_column("post_draft_board_score_3yr")
+        else:
+            board_score = numeric_column("primary_board_score_3yr")
+        if board_score.isna().all():
+            board_score = numeric_column("predicted_confidence_adjusted_3yr")
+        active_score = numeric_column("predicted_hgb_active_3yr")
+        if active_score.isna().all():
+            active_score = numeric_column("fantasy_grade_active")
+        snapshot_model = "is_snapshot_model" in out and out["is_snapshot_model"].map(_truthy).any()
+        rolling_rank_score = None
+        if snapshot_model and "draftability_score" in out.columns:
+            # Use one rolling-model ranking driver in both the overall and
+            # position-filtered views. Only the rank scope changes.
+            draftability_score = numeric_column("draftability_score").clip(0.0, 1.0)
+            value_grade = numeric_column("fantasy_grade_risk_adjusted")
+            if value_grade.isna().all():
+                value_grade = board_score.groupby(position).rank(method="average", pct=True).mul(100.0)
+            value_grade = value_grade.fillna(50.0)
+            # Give a true positional outlier a big-board bump. This is based
+            # on the top player's log-value gap over the next player at the
+            # same position, so Jeremiah-like separation is visible while a
+            # raw QB/TE scoring scale does not dominate every position.
+            log_value = np.log1p(board_score.clip(lower=0.0))
+            dominance_order = pd.DataFrame({"position": position, "log_value": log_value}, index=out.index).sort_values(
+                ["position", "log_value"], ascending=[True, False]
+            )
+            top_value = dominance_order.groupby("position")["log_value"].first()
+            second_value = dominance_order.groupby("position")["log_value"].apply(
+                lambda values: values.iloc[1] if len(values) > 1 else np.nan
+            )
+            top_gap = (top_value - second_value).fillna(0.0)
+            position_gap = position.map(top_gap).fillna(0.0)
+            position_rank = board_score.groupby(position).rank(method="first", ascending=False)
+            dominance_score = pd.Series(
+                np.where(
+                    position_rank.eq(1),
+                    100.0 * np.tanh(position_gap / np.log1p(0.50)),
+                    0.0,
+                ),
+                index=out.index,
+            ).clip(0.0, 100.0)
+            out["positional_dominance_score"] = dominance_score
+            rolling_rank_score = (
+                draftability_score.mul(75.0)
+                .add(value_grade.mul(0.15))
+                .add(dominance_score.mul(0.10))
+            )
+            out["combined_board_score"] = rolling_rank_score
+            out["combined_rank_driver"] = "sample-adjusted draftability + position-normalized value + positional outlier bonus"
+        if combined:
+            if rolling_rank_score is not None:
+                out["board_rank"] = rolling_rank_score.rank(method="first", ascending=False)
+                out["active_rank"] = active_score.rank(method="first", ascending=False)
+                combined_grade = rolling_rank_score.rank(method="average", pct=True).mul(100.0)
+            else:
+                out["combined_board_score"] = board_score
+                out["combined_rank_driver"] = "raw projected value"
+                out["board_rank"] = board_score.rank(method="first", ascending=False)
+                out["active_rank"] = active_score.rank(method="first", ascending=False)
+                combined_grade = board_score.rank(method="average", pct=True).mul(100.0)
+            out["fantasy_grade_combined"] = combined_grade.round(1)
+            out["combined_board_grade"] = out["fantasy_grade_combined"]
+            out["combined_board_tier"] = np.select(
+                [combined_grade.ge(99.0), combined_grade.ge(90.0), combined_grade.ge(75.0)],
+                ["Tier 1", "Tier 2", "Tier 3"],
+                default="Monitor",
+            )
+            out["combined_board_signal"] = np.select(
+                [out["combined_board_tier"].eq("Tier 1"), out["combined_board_tier"].eq("Tier 2"), out["combined_board_tier"].eq("Tier 3")],
+                ["Strong combined signal", "Positive combined signal", "Developing / watch"],
+                default="Monitor",
+            )
+            # Position-relative cohort tiers are useful in a position view but
+            # misleading in an overall list. Make the combined list internally
+            # consistent: rank, grade, tier, and signal all use the same pool.
+            out["board_tier"] = out["combined_board_tier"]
+            out["board_signal"] = out["combined_board_signal"]
+            out["rank_scope"] = "combined eligible pool"
+        else:
+            rank_score = rolling_rank_score if rolling_rank_score is not None else board_score
+            out["board_rank"] = rank_score.groupby(position).rank(method="first", ascending=False)
+            out["active_rank"] = active_score.groupby(position).rank(method="first", ascending=False)
+            out["rank_scope"] = "full eligible pool"
+        return out
+
+    @staticmethod
+    def _dynasty_percentile(values: pd.Series) -> pd.Series:
+        return values.rank(pct=True, method="average").mul(100.0)
+
+    def _inactive_nfl_dynasty_frame(self, active_season: int) -> pd.DataFrame:
+        """Project recent NFL players missing from the latest weekly roster.
+
+        The live artifact is intentionally built from the latest roster file,
+        which can omit injured, reserve, waived, or otherwise inactive players.
+        The manager still needs those players as tradeable dynasty assets, so
+        this fallback carries their recent game history through the same
+        position-specific age curve and availability discount.
+        """
+        if active_season in self._inactive_nfl_cache:
+            return self._inactive_nfl_cache[active_season].copy()
+        seasons = self.nfl_season.copy()
+        if seasons.empty:
+            return pd.DataFrame()
+        seasons["nfl_gsis_id_key"] = seasons["nfl_gsis_id"].map(_key)
+        seasons["nfl_position"] = seasons["nfl_position"].astype(str).str.upper()
+        seasons = seasons[seasons["nfl_position"].isin(DYNASTY_POSITIONS)].copy()
+        seasons["nfl_season"] = pd.to_numeric(seasons["nfl_season"], errors="coerce")
+        seasons["games_played_est"] = pd.to_numeric(seasons["games_played_est"], errors="coerce").fillna(0.0)
+        seasons["fantasy_points_full_ppr"] = pd.to_numeric(seasons["fantasy_points_full_ppr"], errors="coerce").fillna(0.0)
+        seasons = seasons[seasons["nfl_season"].notna()].copy()
+        if seasons.empty:
+            return pd.DataFrame()
+
+        active_board = self.active_model.get("board", pd.DataFrame())
+        active_ids = set(active_board.get("nfl_gsis_id", pd.Series(dtype=str)).map(_key))
+        last_seen = seasons.groupby("nfl_gsis_id_key")["nfl_season"].max()
+        candidate_ids = set(last_seen[last_seen.ge(active_season - 2)].index) - active_ids
+        if not candidate_ids:
+            return pd.DataFrame()
+
+        metrics = self.active_model.get("metrics", {})
+        smoothing = metrics.get("smoothing", {}) if isinstance(metrics, dict) else {}
+        replacement = smoothing.get("replacement_ppg", {"QB": 3.0, "RB": 1.5, "WR": 1.5, "TE": 1.0})
+        likelihood_scales = smoothing.get("likelihood_scales", {})
+        age_curves = metrics.get("age_curve", {}) if isinstance(metrics, dict) else {}
+        value_weights = {1: 0.50, 2: 0.30, 3: 0.20}
+        regular_season_games = 17.0
+        availability_weight = float(smoothing.get("availability_weight_in_value", 0.25))
+        prior_games_by_position = {"QB": 4.0, "RB": 4.0, "WR": 4.0, "TE": 5.0}
+
+        def age_factor(position: str, age: float) -> float:
+            curve = age_curves.get(position, {}) if isinstance(age_curves, dict) else {}
+            if not curve:
+                return 1.0
+            ages = np.asarray(sorted(float(value) for value in curve), dtype=float)
+            values = np.asarray([float(curve[str(int(value))] if str(int(value)) in curve else curve[int(value)]) for value in ages], dtype=float)
+            return float(np.clip(np.interp(age, ages, values), 0.15, 1.05))
+
+        linkage = self.linkage.copy()
+        linkage["nfl_gsis_id_key"] = linkage["nfl_gsis_id"].map(_key)
+        linkage = linkage.drop_duplicates("nfl_gsis_id_key")
+        rows: list[dict[str, Any]] = []
+        for player_id in sorted(candidate_ids):
+            history = seasons[seasons["nfl_gsis_id_key"].eq(player_id)].sort_values("nfl_season")
+            if history.empty:
+                continue
+            latest = history.iloc[-1]
+            position = str(latest.get("nfl_position") or "").upper()
+            if position not in DYNASTY_POSITIONS:
+                continue
+            rookie_season = pd.to_numeric(latest.get("rookie_season"), errors="coerce")
+            if pd.isna(rookie_season):
+                rookie_season = pd.to_numeric(latest.get("draft_year"), errors="coerce")
+            current_age = 22.0 + max(active_season - float(rookie_season), 0.0) if pd.notna(rookie_season) else 26.0
+            current_age = float(np.clip(current_age, 20.0, 40.0))
+
+            season_rows = []
+            for _, season_row in history.iterrows():
+                season = int(season_row["nfl_season"])
+                games = max(float(season_row["games_played_est"]), 0.0)
+                ppr = float(season_row["fantasy_points_full_ppr"])
+                ppg = ppr / games if games else 0.0
+                season_age = current_age - max(active_season - season, 0)
+                adjusted = ppg / max(age_factor(position, season_age), 0.15)
+                recency = 0.5 ** (max(active_season - season, 0) / 2.0)
+                season_rows.append((games, adjusted, recency))
+            weighted_games = sum(games * recency for games, _, recency in season_rows)
+            weighted_rate = (
+                sum(games * adjusted * recency for games, adjusted, recency in season_rows) / weighted_games
+                if weighted_games else float(replacement.get(position, 1.5))
+            )
+            prior_games = prior_games_by_position[position]
+            talent_rate = max(
+                (prior_games * float(replacement.get(position, 1.5)) + weighted_games * weighted_rate)
+                / max(prior_games + weighted_games, 1.0),
+                0.0,
+            )
+            likelihood_scale = float(likelihood_scales.get(position, 8.0))
+            posterior_sd = likelihood_scale / np.sqrt(max(prior_games + weighted_games, 1.0))
+            recent = history[history["nfl_season"].ge(active_season - 2)]
+            recent_games = float(recent["games_played_est"].sum())
+            availability_alpha = 2.0 + recent_games
+            availability_beta = 2.0 + max(3.0 * regular_season_games - recent_games, 0.0)
+            availability = availability_alpha / (availability_alpha + availability_beta)
+            effective_availability = (1.0 - availability_weight) + availability_weight * availability
+            future: dict[str, float] = {}
+            for horizon in (1, 2, 3):
+                projected_ppg = talent_rate * age_factor(position, current_age + horizon)
+                future[f"predicted_y{horizon}"] = projected_ppg * regular_season_games * effective_availability
+                future[f"predicted_y{horizon}_low"] = max(projected_ppg - 1.28 * posterior_sd, 0.0) * regular_season_games * effective_availability
+                future[f"predicted_y{horizon}_high"] = (projected_ppg + 1.28 * posterior_sd) * regular_season_games * effective_availability
+                future[f"predicted_y{horizon}_ppg"] = projected_ppg
+                future[f"predicted_y{horizon}_ppg_low"] = max(projected_ppg - 1.28 * posterior_sd, 0.0)
+                future[f"predicted_y{horizon}_ppg_high"] = projected_ppg + 1.28 * posterior_sd
+            value = sum(value_weights[horizon] * future[f"predicted_y{horizon}"] for horizon in (1, 2, 3))
+            last_season = int(latest["nfl_season"])
+            latest_games = float(latest["games_played_est"])
+            latest_ppr = float(latest["fantasy_points_full_ppr"])
+            link = linkage[linkage["nfl_gsis_id_key"].eq(player_id)]
+            college_id = link.iloc[0].get("college_player_id") if not link.empty else None
+            rows.append({
+                "asset_id": f"nfl:{player_id}",
+                "profile_id": _key(college_id),
+                "asset_type": "nfl_player",
+                "athlete_name": latest.get("nfl_display_name") or latest.get("athlete_name") or player_id,
+                "position": position,
+                "team": latest.get("nfl_teams"),
+                "class_season": active_season,
+                "current_season": active_season,
+                "experience_years": max(active_season - float(rookie_season), 0.0) if pd.notna(rookie_season) else None,
+                "draft_round": latest.get("draft_round"),
+                "draft_pick": latest.get("draft_pick"),
+                "current_fantasy_points": latest_ppr,
+                "current_age": current_age,
+                "games_played": latest_games,
+                "current_fantasy_points_per_game": latest_ppr / latest_games if latest_games else 0.0,
+                "smoothed_age_adjusted_ppr_per_game": talent_rate,
+                "posterior_effective_games": prior_games + weighted_games,
+                "posterior_age_adjusted_ppr_sd": posterior_sd,
+                "availability_posterior_sd": None,
+                "sample_reliability": min(weighted_games / max(prior_games + weighted_games, 1.0), 0.90),
+                "rate_value_points": sum(value_weights[horizon] * future[f"predicted_y{horizon}_ppg"] * regular_season_games for horizon in (1, 2, 3)),
+                "availability_value_factor": effective_availability,
+                "availability_rate": availability,
+                "live_confidence": min(1.0, weighted_games / max(prior_games + weighted_games, 1.0)),
+                "age_curve_phase": "rising" if current_age < 25 else "declining" if current_age > 29 else "prime",
+                "predicted_y1": future["predicted_y1"],
+                "predicted_y2": future["predicted_y2"],
+                "predicted_y3": future["predicted_y3"],
+                "dynasty_value_points": value,
+                "position_grade": None,
+                "dynasty_tier": "Watch",
+                "uncertainty_band": "High" if weighted_games >= 8 else "Very high",
+                "ceiling_grade": None,
+                "status": f"inactive · last observed {last_season}",
+                "source_model": "nfl_history_fallback",
+                "last_observed_season": last_season,
+                "active_now": False,
+                **{key: future[key] for key in future if key.startswith("predicted_y")},
+            })
+        result = pd.DataFrame(rows)
+        self._inactive_nfl_cache[active_season] = result
+        return result.copy()
+
+    def _active_dynasty_frame(self) -> pd.DataFrame:
+        if self._active_dynasty_cache is not None:
+            return self._active_dynasty_cache.copy()
+        board = self.active_model.get("board", pd.DataFrame()).copy()
+        metrics = self.active_model.get("metrics", {})
+        active_season = int(metrics.get("as_of_season", board["nfl_season"].max() if not board.empty else 2025))
+        if board.empty:
+            self._active_dynasty_cache = self._inactive_nfl_dynasty_frame(active_season)
+            return self._active_dynasty_cache.copy()
+        out = pd.DataFrame(index=board.index)
+        out["asset_id"] = "nfl:" + board["nfl_gsis_id"].map(_key)
+        out["profile_id"] = board["college_player_id"].map(_key)
+        out["asset_type"] = "nfl_player"
+        out["athlete_name"] = board["athlete_name"]
+        out["position"] = board["position"]
+        out["team"] = board["nfl_teams"]
+        out["class_season"] = board["nfl_season"]
+        out["current_season"] = board["nfl_season"]
+        out["experience_years"] = board["experience_years"]
+        out["draft_round"] = board["draft_round"]
+        out["draft_pick"] = board["draft_pick"]
+        out["current_fantasy_points"] = board["fantasy_points_full_ppr"]
+        for source, target in (
+            ("current_age", "current_age"),
+            ("games_played_est", "games_played"),
+            ("current_fantasy_points_per_game", "current_fantasy_points_per_game"),
+            ("smoothed_age_adjusted_ppr_per_game", "smoothed_age_adjusted_ppr_per_game"),
+            ("posterior_effective_games", "posterior_effective_games"),
+            ("posterior_age_adjusted_ppr_sd", "posterior_age_adjusted_ppr_sd"),
+            ("availability_posterior_sd", "availability_posterior_sd"),
+            ("sample_reliability", "sample_reliability"),
+            ("rate_value_points", "rate_value_points"),
+            ("availability_value_factor", "availability_value_factor"),
+            ("availability_rate", "availability_rate"),
+            ("live_confidence", "live_confidence"),
+            ("age_curve_phase", "age_curve_phase"),
+        ):
+            out[target] = board.get(source)
+        out["predicted_y1"] = board["predicted_y1"]
+        out["predicted_y2"] = board["predicted_y2"]
+        out["predicted_y3"] = board["predicted_y3"]
+        out["predicted_y1_ppg"] = board["projected_ppg_y1"]
+        out["predicted_y2_ppg"] = board["projected_ppg_y2"]
+        out["predicted_y3_ppg"] = board["projected_ppg_y3"]
+        for horizon in (1, 2, 3):
+            out[f"predicted_y{horizon}_low"] = board[f"predicted_y{horizon}_low"]
+            out[f"predicted_y{horizon}_high"] = board[f"predicted_y{horizon}_high"]
+            out[f"predicted_y{horizon}_ppg_low"] = board[f"projected_ppg_y{horizon}_low"]
+            out[f"predicted_y{horizon}_ppg_high"] = board[f"projected_ppg_y{horizon}_high"]
+        out["dynasty_value_points"] = board["dynasty_value_points"]
+        out["position_grade"] = board["dynasty_grade"]
+        out["dynasty_tier"] = board["dynasty_tier"]
+        out["uncertainty_band"] = board["uncertainty_band"]
+        out["ceiling_grade"] = np.nan
+        out["status"] = board["roster_statuses"]
+        out["source_model"] = board["source_model"]
+        fallback = self._inactive_nfl_dynasty_frame(active_season)
+        if not fallback.empty:
+            out = pd.concat([
+                out.reset_index(drop=True).dropna(axis=1, how="all"),
+                fallback.dropna(axis=1, how="all"),
+            ], ignore_index=True, sort=False)
+        out["position"] = out["position"].astype(str).str.upper()
+        out["position_grade"] = out.groupby("position")["dynasty_value_points"].rank(pct=True).mul(100.0)
+        self._active_dynasty_cache = out.reset_index(drop=True)
+        return self._active_dynasty_cache.copy()
+
+    def _prospect_dynasty_frame(self, season: int, model_mode: str) -> pd.DataFrame:
+        cache_key = (season, model_mode)
+        if cache_key in self._prospect_dynasty_cache:
+            return self._prospect_dynasty_cache[cache_key].copy()
+        artifact = self._artifact(season, model_mode)
+        predictions = self._current_predictions(season, model_mode)
+        if predictions.empty:
+            return pd.DataFrame()
+        predictions = predictions[predictions["final_position"].astype(str).str.upper().isin(DYNASTY_POSITIONS)].copy()
+        predictions = self._attach_context(predictions, season)
+        out = pd.DataFrame(index=predictions.index)
+        out["asset_id"] = "prospect:" + predictions["player_id"].map(_key)
+        out["profile_id"] = predictions["player_id"].map(_key)
+        out["asset_type"] = "prospect"
+        out["athlete_name"] = predictions["athlete_name"]
+        out["position"] = predictions["final_position"]
+        out["team"] = predictions["school"]
+        out["class_season"] = predictions["class_season"]
+        out["current_season"] = predictions["class_season"]
+        out["experience_years"] = predictions.get("experience_years", 0.0)
+        out["draft_round"] = predictions.get("draft_round")
+        out["draft_pick"] = predictions.get("draft_pick")
+        out["current_fantasy_points"] = 0.0
+        if artifact["effective_mode"] == "post_draft":
+            horizon_columns = [f"predicted_post_draft_y{horizon}" for horizon in (1, 2, 3)]
+            source_model = "post_draft_capital_overlay"
+        else:
+            horizon_columns = [f"predicted_draft_adjusted_hurdle_y{horizon}" for horizon in (1, 2, 3)]
+            source_model = "pre_draft_v5_expected_value"
+        for horizon, column in zip((1, 2, 3), horizon_columns):
+            fallback = f"predicted_hgb_hurdle_y{horizon}"
+            out[f"predicted_y{horizon}"] = pd.to_numeric(
+                predictions[column] if column in predictions else predictions[fallback], errors="coerce"
+            ).fillna(0.0)
+        raw_value = sum(
+            DYNASTY_VALUE_WEIGHTS[horizon] * out[f"predicted_y{horizon}"]
+            for horizon in (1, 2, 3)
+        )
+        # V5 prospect outputs are unconditional college-to-NFL expectations,
+        # while the live NFL board is a current full-season production scale.
+        # Use the prospect's conditional active grade to locate the equivalent
+        # live player value within the same position, then apply entry and
+        # uncertainty risk. Preserve the prospect's horizon shape after this
+        # level calibration so the combined board has a coherent unit.
+        active_reference = self._active_dynasty_frame()
+        prospect_grade = pd.to_numeric(
+            predictions.get("fantasy_grade_active", predictions.get("fantasy_grade_absolute")),
+            errors="coerce",
+        ).fillna(50.0).clip(0.0, 100.0)
+        entry_probability = pd.to_numeric(
+            predictions.get("probability_draft_adjusted_entry_y1", predictions.get("probability_hgb_drafted")),
+            errors="coerce",
+        ).fillna(0.25).clip(0.05, 0.95)
+        uncertainty_band = predictions["uncertainty_band"] if "uncertainty_band" in predictions else pd.Series(
+            "Moderate", index=predictions.index
+        )
+        uncertainty_penalty = uncertainty_band.astype(str).map({
+            "Low": 1.00,
+            "Moderate": 0.98,
+            "High": 0.93,
+            "Very high": 0.86,
+        }).fillna(0.94)
+        live_reference_values = []
+        for position, grade_value in zip(predictions["final_position"], prospect_grade):
+            position_values = pd.to_numeric(
+                active_reference.loc[active_reference["position"].astype(str).str.upper().eq(str(position).upper()), "dynasty_value_points"],
+                errors="coerce",
+            ).dropna().sort_values()
+            if position_values.empty:
+                live_reference_values.append(float(active_reference["dynasty_value_points"].median()) if not active_reference.empty else 0.0)
+            else:
+                live_reference_values.append(float(np.quantile(position_values.to_numpy(), grade_value / 100.0)))
+        live_reference = pd.Series(live_reference_values, index=predictions.index)
+        risk_multiplier = (0.62 + 0.38 * entry_probability) * uncertainty_penalty
+        calibrated_value = live_reference * risk_multiplier
+        scale = calibrated_value.div(raw_value.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(1.0)
+        for horizon in (1, 2, 3):
+            out[f"predicted_y{horizon}"] = out[f"predicted_y{horizon}"].mul(scale).clip(lower=0.0)
+        out["raw_prospect_value_points"] = raw_value
+        out["live_reference_value_points"] = live_reference
+        out["prospect_risk_multiplier"] = risk_multiplier
+        out["dynasty_value_points"] = sum(
+            DYNASTY_VALUE_WEIGHTS[horizon] * out[f"predicted_y{horizon}"]
+            for horizon in (1, 2, 3)
+        )
+        out["position_grade"] = predictions.get("fantasy_grade_active", predictions.get("fantasy_grade_absolute"))
+        out["dynasty_tier"] = predictions.get("board_tier", "Prospect")
+        out["uncertainty_band"] = predictions.get("uncertainty_band", "Unknown")
+        out["ceiling_grade"] = predictions.get("fantasy_grade_ceiling")
+        out["status"] = predictions.get("post_draft_status", "pre_draft_only")
+        out["source_model"] = source_model
+        self._prospect_dynasty_cache[cache_key] = out.reset_index(drop=True)
+        return self._prospect_dynasty_cache[cache_key].copy()
+
+    @staticmethod
+    def _market_name_key(name: Any, position: Any) -> str:
+        normalized_name = re.sub(r"[^a-z0-9]+", "", str(name or "").lower())
+        normalized_position = str(position or "").upper().strip()
+        return f"{normalized_name}|{normalized_position}"
+
+    @classmethod
+    def _normalize_market_source(cls, source: str, raw: pd.DataFrame) -> pd.DataFrame:
+        if raw.empty:
+            return pd.DataFrame()
+
+        def column(*names: str) -> pd.Series:
+            for name in names:
+                if name in raw.columns:
+                    return raw[name]
+            return pd.Series(index=raw.index, dtype="object")
+
+        if source == "dynastyprocess":
+            rank = column("ecr_2qb", "ecr_1qb", "market_rank", "rank", "overall_rank")
+            value = column("value_2qb", "value_1qb", "market_value", "value", "player_value")
+        elif source == "fantasypros":
+            rank = column("rank_ecr", "ecr", "market_rank", "rank", "overall_rank")
+            value = column("market_value", "value", "player_value")
+        elif source == "fantasycalc":
+            rank = column("overall_rank", "market_rank", "rank")
+            value = column("market_value", "value", "player_value")
+        else:
+            rank = column("overall_rank", "market_rank", "rank", "ranking")
+            value = column("market_value", "value", "player_value")
+
+        normalized = pd.DataFrame({
+            "market_name": column("athlete_name", "player_name", "player", "name", "full_name").astype(str).str.strip(),
+            "market_position": column("position", "pos", "player_position").astype(str).str.upper().str.strip(),
+            "market_team": column("team", "player_team", "player_team_id", "team_abbr").astype(str).str.strip(),
+            "market_rank": pd.to_numeric(rank, errors="coerce"),
+            "market_value": pd.to_numeric(value.astype(str).str.replace(",", "", regex=False), errors="coerce"),
+            "market_id": column("market_id", "fp_id", "fantasycalc_id", "ktc_id", "id").astype(str).replace("nan", "", regex=False),
+            "market_as_of": column("market_as_of", "as_of", "scrape_date", "updated_at", "last_updated").astype(str).replace("nan", "", regex=False),
+            "market_format": column("market_format", "format", "scoring_format").astype(str).replace("nan", "", regex=False),
+        })
+        normalized = normalized[normalized["market_name"].ne("") & normalized["market_name"].ne("nan")].copy()
+        if normalized["market_rank"].isna().all() and normalized["market_value"].notna().any():
+            normalized["market_rank"] = normalized["market_value"].rank(method="min", ascending=False)
+        normalized["_market_key"] = normalized.apply(
+            lambda row: cls._market_name_key(row["market_name"], row["market_position"]),
+            axis=1,
+        )
+        normalized = normalized.sort_values(["market_rank", "market_value"], ascending=[True, False], na_position="last")
+        return normalized.drop_duplicates("_market_key").reset_index(drop=True)
+
+    def _load_market_source(self, source: str) -> pd.DataFrame:
+        definition = MARKET_SOURCE_DEFINITIONS.get(source)
+        if not definition:
+            return pd.DataFrame()
+        path = MARKET_SOURCE_DIR / definition["file"]
+        if not path.exists():
+            return pd.DataFrame()
+        try:
+            modified_ns = path.stat().st_mtime_ns
+        except OSError:
+            return pd.DataFrame()
+        cached = self._market_source_cache.get(source)
+        if cached and cached[0] == modified_ns:
+            return cached[1].copy()
+        try:
+            if path.suffix.lower() == ".json":
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                records = parsed.get("players", parsed) if isinstance(parsed, dict) else parsed
+                flattened = []
+                for record in records if isinstance(records, list) else []:
+                    if not isinstance(record, dict):
+                        continue
+                    player = record.get("player") if isinstance(record.get("player"), dict) else {}
+                    flattened.append({**player, **{key: value for key, value in record.items() if key != "player"}})
+                raw = pd.DataFrame(flattened)
+            else:
+                raw = pd.read_csv(path)
+            normalized = self._normalize_market_source(source, raw)
+        except (OSError, ValueError, json.JSONDecodeError, pd.errors.ParserError):
+            normalized = pd.DataFrame()
+        self._market_source_cache[source] = (modified_ns, normalized.copy())
+        return normalized
+
+    def market_source_status(self) -> dict[str, Any]:
+        sources = []
+        for source, definition in MARKET_SOURCE_DEFINITIONS.items():
+            frame = self._load_market_source(source)
+            minimum_rows = int(definition.get("minimum_rows", 1))
+            available = not frame.empty and len(frame) >= minimum_rows
+            formats = {value.strip().lower() for value in frame["market_format"].astype(str) if value.strip() and value.lower() != "nan"} if not frame.empty else set()
+            as_of = None
+            if available and frame["market_as_of"].astype(str).ne("").any():
+                as_of = frame.loc[frame["market_as_of"].astype(str).ne(""), "market_as_of"].iloc[0]
+            warning = None
+            if not frame.empty and len(frame) < minimum_rows:
+                warning = f"Partial snapshot: {len(frame)} rows; waiting for at least {minimum_rows}"
+            if available and definition.get("requires_format_metadata"):
+                if not formats or not any("superflex" in value for value in formats):
+                    available = False
+                    warning = "Snapshot predates explicit superflex metadata; refresh required"
+            sources.append({
+                "source": source,
+                "label": definition["label"],
+                "kind": definition["kind"],
+                "note": definition["note"],
+                "attribution": definition.get("attribution"),
+                "available": available,
+                "rows": int(len(frame)),
+                "as_of": as_of,
+                "format": sorted(formats)[0] if formats else definition.get("format"),
+                "warning": warning,
+                "path": f"data/market_sources/{definition['file']}",
+            })
+        return {"sources": sources}
+
+    def _attach_market_comparisons(
+        self,
+        frame: pd.DataFrame,
+        requested_sources: list[str],
+    ) -> tuple[pd.DataFrame, dict[str, Any]]:
+        requested = list(dict.fromkeys(source for source in requested_sources if source in MARKET_SOURCE_DEFINITIONS))
+        out = frame.copy()
+        out["market_source_count"] = 0
+        out["market_average_rank"] = np.nan
+        out["market_average_value"] = np.nan
+        out["market_consensus_rank"] = np.nan
+        out["market_consensus_value"] = np.nan
+        out["market_consensus_percentile"] = np.nan
+        out["market_gap"] = np.nan
+        out["market_model_rank_delta"] = np.nan
+        out["market_sources_used"] = [[] for _ in range(len(out))]
+        status = self.market_source_status()["sources"]
+        usable_sources = {item["source"] for item in status if item["available"]}
+        percentile_columns = []
+        rank_columns = []
+        value_columns = []
+        out["_market_key"] = out.apply(
+            lambda row: self._market_name_key(row.get("athlete_name"), row.get("position")),
+            axis=1,
+        )
+        for source in requested:
+            if source not in usable_sources:
+                continue
+            source_frame = self._load_market_source(source)
+            if source_frame.empty:
+                continue
+            rank_count = max(int(source_frame["market_rank"].notna().sum()), 1)
+            source_frame = source_frame.copy()
+            source_frame["_market_percentile"] = (
+                1.0 - (source_frame["market_rank"] - 1.0) / max(rank_count - 1, 1)
+            ).clip(0.0, 1.0)
+            source_columns = source_frame[["_market_key", "market_rank", "market_value", "_market_percentile", "market_as_of"]].rename(columns={
+                "market_rank": f"market_{source}_rank",
+                "market_value": f"market_{source}_value",
+                "_market_percentile": f"market_{source}_percentile",
+                "market_as_of": f"market_{source}_as_of",
+            })
+            out = out.merge(source_columns, on="_market_key", how="left")
+            percentile_columns.append(f"market_{source}_percentile")
+            rank_columns.append(f"market_{source}_rank")
+            value_columns.append(f"market_{source}_value")
+        if percentile_columns:
+            out["market_source_count"] = out[percentile_columns].notna().sum(axis=1).astype(int)
+            out["market_average_rank"] = out[rank_columns].mean(axis=1, skipna=True)
+            out["market_average_value"] = out[value_columns].mean(axis=1, skipna=True)
+            out["market_consensus_percentile"] = out[percentile_columns].median(axis=1, skipna=True)
+            out["market_consensus_rank"] = out[rank_columns].median(axis=1, skipna=True)
+            out["market_consensus_value"] = out[value_columns].median(axis=1, skipna=True)
+            out["market_gap"] = out["market_consensus_percentile"] - pd.to_numeric(out["dynasty_grade"], errors="coerce").div(100.0)
+            out["market_model_rank_delta"] = pd.to_numeric(out["dynasty_rank"], errors="coerce") - out["market_average_rank"]
+            out["market_sources_used"] = out[percentile_columns].notna().apply(
+                lambda row: [source for source in requested if pd.notna(row.get(f"market_{source}_percentile"))],
+                axis=1,
+            )
+            for source in requested:
+                source_rank = f"market_{source}_rank"
+                if source_rank in out.columns:
+                    out[f"market_{source}_model_delta"] = pd.to_numeric(out["dynasty_rank"], errors="coerce") - out[source_rank]
+                    out[f"market_{source}_average_delta"] = out["market_average_rank"] - out[source_rank]
+        out = out.drop(columns=["_market_key"], errors="ignore")
+        matched = int(out["market_source_count"].gt(0).sum())
+        summary = {
+            "requested_sources": requested,
+            "available_sources": [item["source"] for item in status if item["available"]],
+            "source_status": status,
+            "matched_assets": matched,
+            "coverage": matched / max(len(out), 1),
+            "mean_gap": _number(out["market_gap"].dropna().mean(), 3) if out["market_gap"].notna().any() else None,
+        }
+        return out, summary
+
+    def dynasty(self, params: dict[str, str]) -> dict[str, Any]:
+        active_board = self.active_model.get("board", pd.DataFrame())
+        metrics = self.active_model.get("metrics", {})
+        default_active_season = int(metrics.get("as_of_season", active_board["nfl_season"].max() if not active_board.empty else 2025))
+        try:
+            active_season = int(params.get("season", default_active_season))
+        except ValueError:
+            active_season = default_active_season
+        try:
+            prospect_season = int(params.get("prospect_season", max(self.available_model_seasons or [2026])))
+        except ValueError:
+            prospect_season = max(self.available_model_seasons or [2026])
+        prospect_season = prospect_season if prospect_season in self.model else max(self.available_model_seasons or [2026])
+        prospect_model = params.get("prospect_model", "pre_draft").lower()
+        include_prospects = _truthy(params.get("include_prospects", "true"))
+        position = params.get("position", "ALL").upper()
+        search = params.get("q", "").strip().lower()
+        sort = params.get("sort", "value").lower()
+        asset_type = params.get("asset_type", "all").lower()
+        market_sources = [source.strip().lower() for source in str(params.get("market_sources", "")).split(",") if source.strip()]
+
+        frames: list[pd.DataFrame] = []
+        if asset_type in {"all", "nfl_player", "nfl"}:
+            frames.append(self._active_dynasty_frame())
+        if include_prospects and asset_type in {"all", "prospect", "prospects"}:
+            frames.append(self._prospect_dynasty_frame(prospect_season, prospect_model))
+        valid_frames = []
+        for part in frames:
+            if part.empty:
+                continue
+            part = part.copy()
+            all_missing = [column for column in part.columns if part[column].isna().all()]
+            valid_frames.append(part.drop(columns=all_missing))
+        frame = pd.concat(valid_frames, ignore_index=True, sort=False) if valid_frames else pd.DataFrame()
+        if frame.empty:
+            return {"season": active_season, "prospect_season": prospect_season, "total": 0, "rows": [], "summary": {}}
+        if "ceiling_grade" not in frame.columns:
+            frame["ceiling_grade"] = np.nan
+
+        frame["dynasty_value_points"] = pd.to_numeric(frame["dynasty_value_points"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        frame["dynasty_grade"] = self._dynasty_percentile(frame["dynasty_value_points"]).round(1)
+        frame["dynasty_rank"] = frame["dynasty_value_points"].rank(method="first", ascending=False)
+        frame["position_rank"] = frame.groupby("position")["dynasty_value_points"].rank(method="first", ascending=False)
+        frame["dynasty_tier"] = pd.cut(
+            frame["dynasty_grade"], bins=[-np.inf, 50, 75, 90, np.inf],
+            labels=["Watch", "Solid", "Strong", "Elite"],
+        ).astype(str)
+        frame["position"] = frame["position"].astype(str).str.upper()
+        if position != "ALL":
+            frame = frame[frame["position"].eq(position)]
+        if asset_type in {"nfl_player", "nfl"}:
+            frame = frame[frame["asset_type"].eq("nfl_player")]
+        elif asset_type in {"prospect", "prospects"}:
+            frame = frame[frame["asset_type"].eq("prospect")]
+        if search:
+            haystack = frame["athlete_name"].fillna("").astype(str) + " " + frame["team"].fillna("").astype(str)
+            frame = frame[haystack.str.lower().str.contains(re.escape(search), na=False)]
+
+        frame, market_summary = self._attach_market_comparisons(frame, market_sources)
+
+        if sort in {"value", "rank", "grade"}:
+            frame = frame.sort_values(["dynasty_rank", "athlete_name"], ascending=[True, True])
+        elif sort == "y1":
+            frame = frame.sort_values("predicted_y1", ascending=False, na_position="last")
+        elif sort == "ceiling":
+            frame = frame.sort_values("ceiling_grade", ascending=False, na_position="last")
+        elif sort == "position":
+            frame = frame.sort_values(["position", "dynasty_rank"], ascending=[True, True])
+        elif sort == "name":
+            frame = frame.sort_values("athlete_name", ascending=True, na_position="last")
+        elif sort == "market_average" and "market_average_rank" in frame.columns:
+            frame = frame.sort_values("market_average_rank", ascending=True, na_position="last")
+        elif sort.startswith("market_") and sort.removeprefix("market_") in MARKET_SOURCE_DEFINITIONS:
+            source = sort.removeprefix("market_")
+            if f"market_{source}_rank" in frame.columns:
+                frame = frame.sort_values(f"market_{source}_rank", ascending=True, na_position="last")
+
+        try:
+            limit = min(max(int(params.get("limit", 1000)), 1), 10000)
+        except (TypeError, ValueError):
+            limit = 1000
+        rows = [_clean_record(row.to_dict()) for _, row in frame.head(limit).iterrows()]
+        summary = {
+            "active_model_version": metrics.get("model_version", "active NFL model"),
+            "active_season": active_season,
+            "active_week": metrics.get("as_of_week"),
+            "prospect_season": prospect_season,
+            "prospect_model_requested": prospect_model,
+            "prospect_model_effective": self._artifact(prospect_season, prospect_model)["effective_mode"],
+            "prospects_included": include_prospects,
+            "total_assets": int(len(frame)),
+            "nfl_players": int(frame["asset_type"].eq("nfl_player").sum()),
+            "prospects": int(frame["asset_type"].eq("prospect").sum()),
+            "value_weights": DYNASTY_VALUE_WEIGHTS,
+        }
+        return {
+            "season": active_season,
+            "prospect_season": prospect_season,
+            "total": int(len(frame)),
+            "rows": rows,
+            "summary": _clean_record(summary),
+            "market": _clean_record(market_summary),
+            "view_stats": _clean_record({
+                "avg_value": frame["dynasty_value_points"].mean(),
+                "avg_y1": pd.to_numeric(frame["predicted_y1"], errors="coerce").mean(),
+                "elite_assets": int(frame["dynasty_tier"].eq("Elite").sum()),
+                "nfl_players": int(frame["asset_type"].eq("nfl_player").sum()),
+                "prospects": int(frame["asset_type"].eq("prospect").sum()),
+            }),
+        }
+
+    def dynasty_player(self, asset_id: str, asset_type: str, prospect_season: int = 2026, prospect_model: str = "pre_draft") -> dict[str, Any] | None:
+        if asset_type == "prospect":
+            return self.prospect(prospect_season, asset_id.split(":", 1)[-1], prospect_model, "v5")
+        gsis_id = asset_id.split(":", 1)[-1]
+        board = self.active_model.get("board", pd.DataFrame())
+        if board.empty:
+            return None
+        row = board[board["nfl_gsis_id"].map(_key).eq(_key(gsis_id))]
+        if row.empty:
+            return None
+        record = _clean_record(row.iloc[0].to_dict())
+        profile_id = _key(row.iloc[0].get("college_player_id"))
+        return {
+            "asset_type": "nfl_player",
+            "player": record,
+            "model": record,
+            "profile": self.profile(profile_id) if profile_id else None,
+        }
+
+    @staticmethod
+    def _manager_slots(params: dict[str, str]) -> dict[str, Any]:
+        def integer(key: str, fallback: int) -> int:
+            try:
+                return max(0, int(params.get(key, fallback)))
+            except (TypeError, ValueError):
+                return fallback
+
+        slots = {
+            "QB": integer("qb", 1),
+            "RB": integer("rb", 2),
+            "WR": integer("wr", 3),
+            "TE": integer("te", 1),
+            "FLEX": integer("flex", 2),
+        }
+        raw_superflex_slots = params.get("superflex_slots")
+        if raw_superflex_slots is None:
+            legacy_flex_type = str(params.get("flex_type", "")).lower()
+            raw_superflex_slots = "1" if legacy_flex_type == "superflex" or _truthy(params.get("superflex", "false")) else "0"
+        try:
+            slots["SUPERFLEX"] = max(0, int(raw_superflex_slots))
+        except (TypeError, ValueError):
+            slots["SUPERFLEX"] = 0
+        return slots
+
+    @staticmethod
+    def _manager_lineup(frame: pd.DataFrame, horizon: int, slots: dict[str, Any]) -> dict[str, Any]:
+        if frame.empty:
+            return {"score": 0.0, "players": [], "coverage": 0.0}
+        value_column = f"predicted_y{horizon}"
+        ranked = frame.copy()
+        ranked[value_column] = pd.to_numeric(ranked.get(value_column), errors="coerce").fillna(0.0)
+        ranked["position"] = ranked["position"].astype(str).str.upper()
+        used: set[str] = set()
+        starters: list[dict[str, Any]] = []
+        core_positions = ("QB", "RB", "WR", "TE")
+        covered = 0
+        required = sum(slots.get(position, 0) for position in core_positions)
+        for position in core_positions:
+            candidates = ranked[
+                ranked["position"].eq(position)
+                & ~ranked["asset_id"].astype(str).isin(used)
+            ].sort_values(value_column, ascending=False)
+            take = candidates.head(slots.get(position, 0))
+            covered += min(len(candidates), slots.get(position, 0))
+            for _, row in take.iterrows():
+                asset_id = str(row["asset_id"])
+                used.add(asset_id)
+                starters.append({
+                    "asset_id": asset_id,
+                    "athlete_name": row.get("athlete_name"),
+                    "position": position,
+                    "value": row.get(value_column, 0.0),
+                    "slot": position,
+                })
+        flex_count = slots.get("FLEX", 0)
+        flex = ranked[
+            ranked["position"].isin(["RB", "WR", "TE"])
+            & ~ranked["asset_id"].astype(str).isin(used)
+        ].sort_values(value_column, ascending=False).head(flex_count)
+        for _, row in flex.iterrows():
+            asset_id = str(row["asset_id"])
+            used.add(asset_id)
+            starters.append({
+                "asset_id": asset_id,
+                "athlete_name": row.get("athlete_name"),
+                "position": row.get("position"),
+                "value": row.get(value_column, 0.0),
+                "slot": "FLEX",
+            })
+        superflex_count = slots.get("SUPERFLEX", 0)
+        superflex = ranked[
+            ranked["position"].isin(["QB", "RB", "WR", "TE"])
+            & ~ranked["asset_id"].astype(str).isin(used)
+        ].sort_values(value_column, ascending=False).head(superflex_count)
+        for _, row in superflex.iterrows():
+            asset_id = str(row["asset_id"])
+            used.add(asset_id)
+            starters.append({
+                "asset_id": asset_id,
+                "athlete_name": row.get("athlete_name"),
+                "position": row.get("position"),
+                "value": row.get(value_column, 0.0),
+                "slot": "SUPERFLEX",
+            })
+        total_required = required + flex_count + superflex_count
+        return {
+            "score": float(sum(float(player["value"] or 0.0) for player in starters)),
+            "players": starters,
+            "coverage": float(len(starters) / total_required) if total_required else 0.0,
+        }
+
+    @staticmethod
+    def _manager_lineup_score(frame: pd.DataFrame, horizon: int, slots: dict[str, Any]) -> float:
+        """Fast lineup score used inside the trade search."""
+        value_column = f"predicted_y{horizon}"
+        if frame.empty or value_column not in frame.columns:
+            return 0.0
+
+        # This is called hundreds of times during trade search. Avoid making
+        # filtered DataFrames and running nlargest for every slot group.
+        values = pd.to_numeric(frame[value_column], errors="coerce").fillna(0.0)
+        positions = frame["position"].astype(str).str.upper()
+        by_position: dict[str, list[tuple[float, str]]] = {}
+        for asset_id, position, value in zip(frame["asset_id"].astype(str), positions, values):
+            by_position.setdefault(position, []).append((float(value), asset_id))
+        for candidates in by_position.values():
+            candidates.sort(key=lambda item: item[0], reverse=True)
+
+        used: set[str] = set()
+        total = 0.0
+
+        def take(allowed_positions: list[str] | tuple[str, ...], count: int) -> None:
+            nonlocal total
+            if not count:
+                return
+            candidates = sorted(
+                (
+                    candidate
+                    for position in allowed_positions
+                    for candidate in by_position.get(position, [])
+                    if candidate[1] not in used
+                ),
+                key=lambda item: item[0],
+                reverse=True,
+            )[:count]
+            used.update(asset_id for _, asset_id in candidates)
+            total += sum(value for value, _ in candidates)
+
+        for position in ("QB", "RB", "WR", "TE"):
+            take((position,), slots.get(position, 0))
+        for count, allowed_positions in (
+            (slots.get("FLEX", 0), ["RB", "WR", "TE"]),
+            (slots.get("SUPERFLEX", 0), ["QB", "RB", "WR", "TE"]),
+        ):
+            take(allowed_positions, count)
+        return total
+
+    @classmethod
+    def _manager_waiver_adds(
+        cls,
+        available: pd.DataFrame,
+        roster: pd.DataFrame,
+        slots: dict[str, Any],
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Rank unrostered assets by the lineup lift they create for one team."""
+        available = available[available["asset_type"].astype(str).eq("nfl_player")].copy()
+        if available.empty:
+            return []
+        position_frames: list[pd.DataFrame] = []
+        for position in ("QB", "RB", "WR", "TE"):
+            position_frame = available[available["position"].astype(str).str.upper().eq(position)]
+            for sort_column in ("dynasty_value_points", "predicted_y1", "predicted_y3"):
+                if sort_column in position_frame.columns:
+                    position_frames.append(
+                        position_frame.sort_values(sort_column, ascending=False, na_position="last").head(20)
+                    )
+        if not position_frames:
+            return []
+        candidate_pool = pd.concat(position_frames, ignore_index=True).drop_duplicates("asset_id")
+        baseline_y1 = cls._manager_lineup_score(roster, 1, slots)
+        baseline_y3 = cls._manager_lineup_score(roster, 3, slots)
+        before_lineups = {horizon: cls._manager_lineup(roster, horizon, slots) for horizon in (1, 3)}
+        candidates: list[dict[str, Any]] = []
+        for _, row in candidate_pool.iterrows():
+            candidate_id = str(row.get("asset_id"))
+            after = pd.concat([roster, pd.DataFrame([row])], ignore_index=True)
+            after_y1 = cls._manager_lineup_score(after, 1, slots)
+            after_y3 = cls._manager_lineup_score(after, 3, slots)
+            delta_y1 = after_y1 - baseline_y1
+            delta_y3 = after_y3 - baseline_y3
+            if delta_y1 <= 0.05 and delta_y3 <= 0.05:
+                continue
+            impact_score = max(delta_y1, 0.0) + 0.35 * max(delta_y3, 0.0)
+            candidates.append({
+                "row": row,
+                "asset_id": candidate_id,
+                "delta_y1": delta_y1,
+                "delta_y3": delta_y3,
+                "impact_score": impact_score,
+            })
+        candidates.sort(
+            key=lambda item: (
+                item["impact_score"],
+                float(pd.to_numeric(item["row"].get("dynasty_value_points"), errors="coerce"))
+                if pd.notna(pd.to_numeric(item["row"].get("dynasty_value_points"), errors="coerce")) else 0.0,
+            ),
+            reverse=True,
+        )
+        recommendations: list[dict[str, Any]] = []
+        for candidate in candidates[:limit]:
+            row = candidate["row"]
+            after = pd.concat([roster, pd.DataFrame([row])], ignore_index=True)
+            after_lineups = {horizon: cls._manager_lineup(after, horizon, slots) for horizon in (1, 3)}
+            best_horizon = 1 if candidate["delta_y1"] >= candidate["delta_y3"] else 3
+            before_players = before_lineups[best_horizon]["players"]
+            after_players = after_lineups[best_horizon]["players"]
+            candidate_player = next((player for player in after_players if player["asset_id"] == candidate["asset_id"]), None)
+            if candidate_player is None:
+                continue
+            replacement = next((player for player in before_players if player["asset_id"] not in {item["asset_id"] for item in after_players}), None)
+            recommendations.append({
+                "asset_id": candidate["asset_id"],
+                "athlete_name": row.get("athlete_name"),
+                "position": row.get("position"),
+                "team": row.get("team"),
+                "asset_type": row.get("asset_type"),
+                "status": row.get("status"),
+                "dynasty_value_points": row.get("dynasty_value_points"),
+                "predicted_y1": row.get("predicted_y1"),
+                "predicted_y3": row.get("predicted_y3"),
+                "delta_y1": candidate["delta_y1"],
+                "delta_y3": candidate["delta_y3"],
+                "impact_score": candidate["impact_score"],
+                "best_horizon": f"Y{best_horizon}",
+                "starter_slot": candidate_player.get("slot"),
+                "replaces": replacement.get("athlete_name") if replacement else None,
+                "rationale": (
+                    f"Adds {candidate['delta_y1']:.1f} Y1 points by improving the {candidate_player.get('slot')} slot"
+                    + (f" over {replacement.get('athlete_name')}." if replacement else " with an open lineup slot.")
+                ),
+            })
+            if len(recommendations) >= limit:
+                break
+        return [_clean_record(recommendation) for recommendation in recommendations]
+
+    @staticmethod
+    def _manager_picks(raw: Any, current_year: int) -> list[dict[str, Any]]:
+        picks = []
+        if isinstance(raw, list):
+            entries = raw
+        else:
+            entries = re.split(r"[,;]+", str(raw or ""))
+        for entry in entries:
+            if isinstance(entry, dict):
+                try:
+                    year = int(entry.get("year"))
+                    round_number = int(str(entry.get("round", "")).replace("R", "").replace("r", ""))
+                except (TypeError, ValueError):
+                    entry = entry.get("label", "")
+                else:
+                    tier = str(entry.get("tier", "mid")).lower()
+                    slot = entry.get("slot")
+                    try:
+                        slot = int(slot) if slot not in (None, "") else None
+                    except (TypeError, ValueError):
+                        slot = None
+                    suffix = {
+                        1: "st", 2: "nd", 3: "rd",
+                    }.get(round_number, "th")
+                    if slot is not None and tier == "exact":
+                        label = f"{year} {round_number}.{slot:02d}"
+                    elif tier in {"early", "mid", "late"}:
+                        label = f"{year} {tier.title()} {round_number}{suffix}"
+                    else:
+                        label = f"{year} {round_number}{suffix}"
+                    base = {1: 100.0, 2: 48.0, 3: 22.0, 4: 12.0, 5: 7.0, 6: 4.0, 7: 2.0}.get(round_number, 0.0)
+                    tier_multiplier = {"early": 1.08, "mid": 1.0, "late": 0.92}.get(tier, 1.0)
+                    if tier == "exact" and slot is not None:
+                        tier_multiplier = max(0.90, 1.10 - 0.018 * max(slot - 1, 0))
+                    time_discount = max(0.78, 1.0 - 0.08 * max(year - current_year, 0))
+                    picks.append({
+                        "label": label,
+                        "year": year,
+                        "round": round_number,
+                        "tier": tier,
+                        "slot": slot,
+                        "value": round(base * tier_multiplier * time_discount, 1),
+                    })
+                    continue
+            token = str(entry).strip()
+            token = token.strip()
+            if not token:
+                continue
+            tier_match = re.search(r"\b(early|mid|late)\b", token, re.I)
+            tier = tier_match.group(1).lower() if tier_match else "mid"
+            slot_match = re.search(r"[1-7]\.(\d{1,2})", token)
+            match = re.search(
+                r"(20\d{2})\s*(?:[- ]\s*)?(?:(?:early|mid|late)\s*)?(?:(?:round|r)\s*)?(1st|2nd|3rd|4th|5th|6th|7th|[1-7])",
+                token,
+                re.I,
+            )
+            if not match:
+                continue
+            year = int(match.group(1))
+            round_text = match.group(2).lower()
+            round_number = int(round_text[0])
+            base = {1: 100.0, 2: 48.0, 3: 22.0, 4: 12.0, 5: 7.0, 6: 4.0, 7: 2.0}[round_number]
+            slot = int(slot_match.group(1)) if slot_match else None
+            tier = "exact" if slot is not None else tier
+            tier_multiplier = {"early": 1.08, "mid": 1.0, "late": 0.92}.get(tier, 1.0)
+            if tier == "exact" and slot is not None:
+                tier_multiplier = max(0.90, 1.10 - 0.018 * max(slot - 1, 0))
+            time_discount = max(0.78, 1.0 - 0.08 * max(year - current_year, 0))
+            picks.append({
+                "label": f"{year} {round_number}.{slot:02d}" if slot is not None else f"{year} {tier.title()} {round_number}{'st' if round_number == 1 else 'nd' if round_number == 2 else 'rd' if round_number == 3 else 'th'}",
+                "year": year,
+                "round": round_number,
+                "tier": tier,
+                "slot": slot,
+                "value": round(base * tier_multiplier * time_discount, 1),
+            })
+        return picks
+
+    @staticmethod
+    def _manager_model_pick_window(pick: dict[str, Any], team_size: int = 12) -> dict[str, Any] | None:
+        """Translate a specific/tiered rookie pick into an overall model-rank window."""
+        if int(pick.get("year") or 0) != 2027:
+            return None
+        round_number = int(pick.get("round") or 0)
+        if round_number < 1:
+            return None
+        slot = pick.get("slot")
+        tier = str(pick.get("tier") or "mid").lower()
+        if slot is not None and tier == "exact":
+            lower = upper = (round_number - 1) * team_size + int(slot)
+        else:
+            round_start = (round_number - 1) * team_size + 1
+            tier_offsets = {"early": (0, 3), "mid": (4, 7), "late": (8, 11)}
+            offset_lower, offset_upper = tier_offsets.get(tier, tier_offsets["mid"])
+            lower = round_start + offset_lower
+            upper = round_start + min(offset_upper, team_size - 1)
+        return {
+            "label": pick.get("label"),
+            "tier": tier,
+            "round": round_number,
+            "lower": lower,
+            "upper": upper,
+            "target": (lower + upper) / 2.0,
+            "format": f"{team_size}-team PPR Superflex",
+            "basis": "available prospect model rank",
+        }
+
+    def _manager_mock_context(self, frame: pd.DataFrame, pick_window: dict[str, Any] | None) -> pd.DataFrame:
+        if frame.empty or pick_window is None or self.mock_draft_consensus.empty:
+            return frame.copy()
+        mock = self.mock_draft_consensus[
+            ["name_key", "position", "source_count", "mock_adp_mean", "mock_adp_median", "mock_pick_min", "mock_pick_max"]
+        ].copy()
+        mock = mock.rename(columns={
+            "source_count": "mock_source_count",
+            "mock_adp_mean": "mock_adp_mean_source",
+            "mock_adp_median": "mock_adp_median_source",
+            "mock_pick_min": "mock_pick_min_source",
+            "mock_pick_max": "mock_pick_max_source",
+        })
+        out = frame.copy()
+        out["name_key"] = out["athlete_name"].map(_player_name_key)
+        out["position"] = out["position"].astype(str).str.upper()
+        out = out.merge(mock, on=["name_key", "position"], how="left")
+        out["mock_adp"] = pd.to_numeric(out["mock_adp_median_source"], errors="coerce").fillna(
+            pd.to_numeric(out["mock_adp_mean_source"], errors="coerce")
+        )
+        lower = float(pick_window["lower"])
+        upper = float(pick_window["upper"])
+        # A tiered pick represents a fairly narrow part of the round. For an
+        # exact pick, allow a couple of adjacent slots; for a tier, only allow
+        # one slot on either side. This prevents a player mocked materially
+        # later from being surfaced as a realistic target just because the
+        # model likes him.
+        adjacent_lower = max(1.0, lower - 1.0)
+        adjacent_upper = upper + (2.0 if str(pick_window.get("tier")) == "exact" else 1.0)
+        out["mock_in_range"] = out["mock_adp"].ge(lower) & out["mock_adp"].le(upper)
+        out["mock_near_range"] = out["mock_adp"].ge(adjacent_lower) & out["mock_adp"].le(adjacent_upper)
+        out["mock_available"] = out["mock_adp"].isna() | out["mock_near_range"]
+        distance = out["mock_adp"] - float(pick_window["target"])
+        out["mock_availability_score"] = 1.0 / (1.0 + np.exp(-distance.fillna(0.0) / 1.5))
+        out["mock_availability_label"] = np.select(
+            [
+                out["mock_adp"].isna(),
+                out["mock_in_range"],
+                out["mock_near_range"],
+                out["mock_adp"].lt(lower),
+                out["mock_adp"].gt(upper),
+            ],
+            ["NO MOCK COVERAGE", "IN MOCK RANGE", "NEAR MOCK RANGE", "LIKELY GONE", "LIKELY LATER"],
+            default="OUTSIDE MOCK RANGE",
+        )
+        return out.drop(columns=["name_key"], errors="ignore")
+
+    def manager(self, params: dict[str, str]) -> dict[str, Any]:
+        active_board = self.active_model.get("board", pd.DataFrame())
+        metrics = self.active_model.get("metrics", {})
+        active_season = int(metrics.get("as_of_season", active_board["nfl_season"].max() if not active_board.empty else 2025))
+        try:
+            prospect_season = int(params.get("prospect_season", max(self.available_model_seasons or [2026])))
+        except ValueError:
+            prospect_season = max(self.available_model_seasons or [2026])
+        prospect_season = prospect_season if prospect_season in self.model else max(self.available_model_seasons or [2026])
+        prospect_model = params.get("prospect_model", "pre_draft").lower()
+        slots = self._manager_slots(params)
+        try:
+            league_size = max(4, int(params.get("teams", 12)))
+        except (TypeError, ValueError):
+            league_size = 12
+        raw_asset_ids = [value.strip() for value in params.get("roster", "").split(",") if value.strip()]
+        asset_ids = list(dict.fromkeys(raw_asset_ids))
+        board_payload = self.dynasty({
+            "season": str(active_season),
+            "prospect_season": str(prospect_season),
+            "include_prospects": "true",
+            "prospect_model": prospect_model,
+            "position": "ALL",
+            "sort": "value",
+            "q": "",
+        })
+        universe = pd.DataFrame(board_payload.get("rows", []))
+        if universe.empty:
+            return {
+                "team": {"phase": "SETUP", "phase_label": "Add assets to begin"},
+                "roster": [],
+                "picks": [],
+                "recommendations": [],
+                "targets": [],
+                "slots": slots,
+                "universe_count": 0,
+            }
+        universe["asset_id"] = universe["asset_id"].astype(str)
+        roster = universe[universe["asset_id"].isin(asset_ids)].copy()
+        roster = roster.drop_duplicates("asset_id")
+        rosters_ids = set(roster["asset_id"])
+        lineups = {
+            horizon: self._manager_lineup(roster, horizon, slots)
+            for horizon in (1, 2, 3)
+        }
+        all_lineups = {
+            horizon: self._manager_lineup(universe, horizon, slots)
+            for horizon in (1, 2, 3)
+        }
+        counts = roster["position"].astype(str).str.upper().value_counts().to_dict()
+        needs = []
+        for position in ("QB", "RB", "WR", "TE"):
+            missing = max(slots.get(position, 0) - int(counts.get(position, 0)), 0)
+            if missing:
+                needs.append({
+                    "position": position,
+                    "missing": missing,
+                    "label": f"{position} depth",
+                })
+        age_values = pd.to_numeric(roster.get("current_age"), errors="coerce").dropna()
+        active_roster = roster[roster["asset_type"].eq("nfl_player")]
+        older_assets = active_roster[
+            pd.to_numeric(active_roster.get("current_age"), errors="coerce").ge(29)
+        ].sort_values("dynasty_value_points", ascending=False)
+        young_assets = roster[
+            pd.to_numeric(roster.get("current_age"), errors="coerce").lt(25)
+            | roster["asset_type"].eq("prospect")
+        ]
+        strength_ratio = lineups[1]["score"] / max(all_lineups[1]["score"], 1.0)
+        future_ratio = (
+            (lineups[2]["score"] + lineups[3]["score"]) / max(lineups[1]["score"] * 2.0, 1.0)
+        )
+        coverage = lineups[1]["coverage"]
+        contender_threshold = 0.62 + 0.01 * (league_size - 12)
+        if roster.empty:
+            phase = "SETUP"
+            phase_label = "Build your roster"
+            phase_reason = "Add players from the asset finder to generate a team diagnosis."
+        elif strength_ratio >= contender_threshold and coverage >= 0.80:
+            phase = "CONTENDER"
+            phase_label = "Contender"
+            phase_reason = "Your projected starting lineup has enough near-term strength to consolidate depth."
+        elif future_ratio >= 1.08 or (len(young_assets) / max(len(roster), 1)) >= 0.55:
+            phase = "REBUILD"
+            phase_label = "Rebuild"
+            phase_reason = "The roster is tilted toward future value; protect growth and convert older points into picks."
+        else:
+            phase = "RETOOL"
+            phase_label = "Retool"
+            phase_reason = "The roster has a usable core but needs targeted upgrades rather than a full reset."
+        picks = self._manager_picks(params.get("picks", ""), active_season + 1)
+        pick_value = sum(float(pick["value"]) for pick in picks)
+        recommendations: list[dict[str, Any]] = []
+        if needs:
+            recommendations.append({
+                "type": "NEED",
+                "title": f"Address {needs[0]['position']} depth",
+                "body": f"You are short approximately {needs[0]['missing']} starter slot{'s' if needs[0]['missing'] != 1 else ''} at {needs[0]['position']}.",
+                "tone": "risk",
+            })
+        if phase == "CONTENDER":
+            recommendations.append({
+                "type": "POSTURE",
+                "title": "Consolidate for points",
+                "body": "Shop depth and uncertain assets for one reliable starter at a position of need.",
+                "tone": "positive",
+            })
+        elif phase == "REBUILD":
+            recommendations.append({
+                "type": "POSTURE",
+                "title": "Protect the runway",
+                "body": "Prioritize young, ascending assets and future firsts; avoid paying for short-term points.",
+                "tone": "warning",
+            })
+        elif roster.any().any():
+            recommendations.append({
+                "type": "POSTURE",
+                "title": "Make one targeted upgrade",
+                "body": "Keep the core intact and use your weakest starter slot as the trade target.",
+                "tone": "positive",
+            })
+        for _, row in older_assets.head(2).iterrows():
+            recommendations.append({
+                "type": "SELL",
+                "title": f"Shop {row.get('athlete_name')}",
+                "body": f"Age {_number(row.get('current_age'), 1)} with {_number(row.get('predicted_y1'), 0)} projected Y1 points; value is more fragile than the roster average.",
+                "tone": "warning",
+                "asset_id": row.get("asset_id"),
+            })
+        target_positions = {need["position"] for need in needs}
+        targets_frame = universe[
+            ~universe["asset_id"].isin(rosters_ids)
+            & (universe["position"].astype(str).str.upper().isin(target_positions) if target_positions else universe["asset_id"].notna())
+        ].sort_values(["dynasty_value_points", "predicted_y1"], ascending=False)
+        targets = [_clean_record(row.to_dict()) for _, row in targets_frame.head(8).iterrows()]
+        roster_rows = [_clean_record(row.to_dict()) for _, row in roster.sort_values("dynasty_value_points", ascending=False).iterrows()]
+        return _clean_record({
+            "team": {
+                "phase": phase,
+                "phase_label": phase_label,
+                "phase_reason": phase_reason,
+                "roster_size": int(len(roster)),
+                "pick_value": pick_value,
+                "starter_coverage": coverage,
+                "strength_ratio": strength_ratio,
+                "average_age": age_values.mean() if not age_values.empty else None,
+                "young_asset_share": len(young_assets) / max(len(roster), 1),
+                "lineup": {
+                    f"y{horizon}": {
+                        "score": lineups[horizon]["score"],
+                        "coverage": lineups[horizon]["coverage"],
+                        "players": lineups[horizon]["players"],
+                    }
+                    for horizon in (1, 2, 3)
+                },
+                "position_counts": {position: int(counts.get(position, 0)) for position in ("QB", "RB", "WR", "TE")},
+                "needs": needs,
+                "settings": {"league_size": league_size, **slots},
+            },
+            "roster": roster_rows,
+            "picks": picks,
+            "recommendations": recommendations,
+            "targets": targets,
+            "universe_count": int(len(universe)),
+            "active_season": active_season,
+            "prospect_season": prospect_season,
+            "prospect_model": board_payload.get("summary", {}).get("prospect_model_effective", prospect_model),
+        })
+
+    def _manager_asset_universe(self, prospect_season: int, prospect_model: str) -> pd.DataFrame:
+        active_board = self.active_model.get("board", pd.DataFrame())
+        metrics = self.active_model.get("metrics", {})
+        active_season = int(metrics.get("as_of_season", active_board["nfl_season"].max() if not active_board.empty else 2025))
+        cache_key = (prospect_season, prospect_model, active_season)
+        if cache_key in self._manager_universe_cache:
+            return self._manager_universe_cache[cache_key].copy()
+        board_payload = self.dynasty({
+            "season": str(active_season),
+            "prospect_season": str(prospect_season),
+            "include_prospects": "true",
+            "prospect_model": prospect_model,
+            "position": "ALL",
+            "sort": "value",
+            "q": "",
+            "limit": "10000",
+        })
+        universe = pd.DataFrame(board_payload.get("rows", []))
+        if not universe.empty:
+            universe["asset_id"] = universe["asset_id"].astype(str)
+        self._manager_universe_cache[cache_key] = universe
+        return universe.copy()
+
+    def _manager_team_snapshot(
+        self,
+        universe: pd.DataFrame,
+        roster_ids: list[str],
+        picks_raw: Any,
+        starters_raw: Any,
+        slots: dict[str, int],
+        league_size: int,
+        active_season: int,
+        team_name: str,
+        universe_lineups: dict[int, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        roster_ids = list(dict.fromkeys(str(value) for value in (roster_ids or [])))
+        roster = universe[universe["asset_id"].isin(roster_ids)].drop_duplicates("asset_id").copy()
+        lineups = {
+            horizon: self._manager_lineup(roster, horizon, slots)
+            for horizon in (1, 2, 3)
+        }
+        all_lineups = universe_lineups or {
+            horizon: self._manager_lineup(universe, horizon, slots)
+            for horizon in (1, 2, 3)
+        }
+        counts = roster["position"].astype(str).str.upper().value_counts().to_dict() if not roster.empty else {}
+        needs = []
+        for position in ("QB", "RB", "WR", "TE"):
+            missing = max(slots.get(position, 0) - int(counts.get(position, 0)), 0)
+            if missing:
+                needs.append({
+                    "position": position,
+                    "missing": missing,
+                    "label": f"{position} depth",
+                })
+        age_values = pd.to_numeric(roster.get("current_age"), errors="coerce").dropna()
+        value_weights = pd.to_numeric(roster.get("dynasty_value_points"), errors="coerce").fillna(0.0).clip(lower=0.0)
+        age_frame = pd.DataFrame({
+            "age": pd.to_numeric(roster.get("current_age"), errors="coerce"),
+            "value": value_weights,
+        }).dropna(subset=["age"])
+        weighted_value_total = float(age_frame["value"].sum()) if not age_frame.empty else 0.0
+        value_rated_age = (
+            float((age_frame["age"] * age_frame["value"]).sum() / weighted_value_total)
+            if weighted_value_total > 0 else age_values.mean() if not age_values.empty else None
+        )
+        value_age_delta = value_rated_age - age_values.mean() if value_rated_age is not None and not age_values.empty else None
+        young_value_share = None
+        if weighted_value_total > 0 and not age_frame.empty:
+            young_value_share = float(age_frame.loc[age_frame["age"].lt(25), "value"].sum() / weighted_value_total)
+        active_roster = roster[roster["asset_type"].eq("nfl_player")] if not roster.empty else roster
+        older_assets = active_roster[
+            pd.to_numeric(active_roster.get("current_age"), errors="coerce").ge(29)
+        ].sort_values("dynasty_value_points", ascending=False)
+        young_assets = roster[
+            pd.to_numeric(roster.get("current_age"), errors="coerce").lt(25)
+            | roster["asset_type"].eq("prospect")
+        ] if not roster.empty else roster
+        manual_starter_ids = list(dict.fromkeys(str(value) for value in (starters_raw or [])))
+        manual_starter_ids = [asset_id for asset_id in manual_starter_ids if asset_id in set(roster["asset_id"].astype(str))]
+        starter_mode = "MANUAL" if manual_starter_ids else "AUTO"
+        starter_ids = manual_starter_ids or [player["asset_id"] for player in lineups[1]["players"]]
+        starter_frame = roster[roster["asset_id"].astype(str).isin(starter_ids)].copy()
+        bench_frame = roster[~roster["asset_id"].astype(str).isin(starter_ids)].copy()
+        projected_lineups = (
+            {horizon: self._manager_lineup(starter_frame, horizon, slots) for horizon in (1, 2, 3)}
+            if starter_mode == "MANUAL" else lineups
+        )
+        bench_lineups = {
+            horizon: self._manager_lineup(bench_frame, horizon, slots)
+            for horizon in (1, 2, 3)
+        }
+        coverage = projected_lineups[1]["coverage"]
+        strength_ratio = projected_lineups[1]["score"] / max(all_lineups[1]["score"], 1.0)
+        future_ratio = (
+            (projected_lineups[2]["score"] + projected_lineups[3]["score"])
+            / max(projected_lineups[1]["score"] * 2.0, 1.0)
+        )
+        contender_threshold = 0.62 + 0.01 * (league_size - 12)
+        if roster.empty:
+            phase = "SETUP"
+            phase_label = "Build your roster"
+            phase_reason = "Assign assets to this team to generate a diagnosis."
+        elif strength_ratio >= contender_threshold and coverage >= 0.80:
+            phase = "CONTENDER"
+            phase_label = "Contender"
+            phase_reason = "The projected starting lineup is strong enough to consolidate depth."
+        elif future_ratio >= 1.08 or (len(young_assets) / max(len(roster), 1)) >= 0.55:
+            phase = "REBUILD"
+            phase_label = "Rebuild"
+            phase_reason = "The roster is tilted toward future value; protect growth and convert older points into picks."
+        else:
+            phase = "RETOOL"
+            phase_label = "Retool"
+            phase_reason = "The roster has a usable core but needs targeted upgrades."
+        picks = self._manager_picks(picks_raw, active_season + 1)
+        recommendations: list[dict[str, Any]] = []
+        if needs:
+            need = needs[0]
+            recommendations.append({
+                "type": "NEED",
+                "title": f"Address {need['position']} depth",
+                "body": f"Short approximately {need['missing']} starter slot{'s' if need['missing'] != 1 else ''} at {need['position']}.",
+                "tone": "risk",
+            })
+        if phase == "CONTENDER":
+            recommendations.append({
+                "type": "POSTURE",
+                "title": "Consolidate for points",
+                "body": "Shop depth and uncertain assets for one reliable starter at a position of need.",
+                "tone": "positive",
+            })
+        elif phase == "REBUILD":
+            recommendations.append({
+                "type": "POSTURE",
+                "title": "Protect the runway",
+                "body": "Prioritize young ascending assets and future firsts over short-term points.",
+                "tone": "warning",
+            })
+        elif not roster.empty:
+            recommendations.append({
+                "type": "POSTURE",
+                "title": "Make one targeted upgrade",
+                "body": "Keep the core intact and use the weakest starter slot as the trade target.",
+                "tone": "positive",
+            })
+        for _, row in older_assets.head(2).iterrows():
+            recommendations.append({
+                "type": "SELL",
+                "title": f"Shop {row.get('athlete_name')}",
+                "body": f"Age {_number(row.get('current_age'), 1)} with {_number(row.get('predicted_y1'), 0)} projected Y1 points.",
+                "tone": "warning",
+                "asset_id": row.get("asset_id"),
+            })
+        team_payload = {
+            "name": team_name,
+            "phase": phase,
+            "phase_label": phase_label,
+            "phase_reason": phase_reason,
+            "roster_size": int(len(roster)),
+            "pick_value": sum(float(pick["value"]) for pick in picks),
+            "starter_coverage": coverage,
+            "starter_mode": starter_mode,
+            "starter_ids": starter_ids,
+            "strength_ratio": strength_ratio,
+            "average_age": age_values.mean() if not age_values.empty else None,
+            "value_rated_age": value_rated_age,
+            "value_age_delta": value_age_delta,
+            "young_value_share": young_value_share,
+            "young_asset_share": len(young_assets) / max(len(roster), 1),
+            "lineup": {
+                f"y{horizon}": {
+                    "score": projected_lineups[horizon]["score"],
+                    "coverage": projected_lineups[horizon]["coverage"],
+                    "players": projected_lineups[horizon]["players"],
+                }
+                for horizon in (1, 2, 3)
+            },
+            "auto_lineup": {
+                f"y{horizon}": {
+                    "score": lineups[horizon]["score"],
+                    "coverage": lineups[horizon]["coverage"],
+                    "players": lineups[horizon]["players"],
+                }
+                for horizon in (1, 2, 3)
+            },
+            "bench_lineup": {
+                f"y{horizon}": {
+                    "score": bench_lineups[horizon]["score"],
+                    "coverage": bench_lineups[horizon]["coverage"],
+                    "players": bench_lineups[horizon]["players"],
+                }
+                for horizon in (1, 2, 3)
+            },
+            "position_counts": {
+                position: int(counts.get(position, 0))
+                for position in ("QB", "RB", "WR", "TE")
+            },
+            "needs": needs,
+            "settings": {"league_size": league_size, **slots},
+        }
+        return {
+            "team": team_payload,
+            "roster": [_clean_record(row.to_dict()) for _, row in roster.sort_values("dynasty_value_points", ascending=False).iterrows()],
+            "picks": picks,
+            "starter_ids": starter_ids,
+            "starter_mode": starter_mode,
+            "recommendations": recommendations,
+        }
+
+    @staticmethod
+    def _manager_trade_pick_asset(pick: dict[str, Any], owner_id: str, owner_name: str) -> dict[str, Any]:
+        pick_key = f"{pick.get('year')}:{pick.get('round')}:{pick.get('tier')}:{pick.get('slot') or 'range'}"
+        value = float(pick.get("value") or 0.0)
+        return {
+            "asset_id": f"pick:{owner_id}:{pick_key}",
+            "asset_type": "pick",
+            "athlete_name": pick.get("label") or "Future pick",
+            "label": pick.get("label") or "Future pick",
+            "position": "PICK",
+            "team": owner_name,
+            "year": pick.get("year"),
+            "round": pick.get("round"),
+            "tier": pick.get("tier"),
+            "slot": pick.get("slot"),
+            "dynasty_value_points": value,
+            "model_value": value,
+            "market_value": value,
+            "market_proxy": True,
+        }
+
+    @staticmethod
+    def _manager_trade_player_assets(frame: pd.DataFrame, limit: int = 12) -> list[dict[str, Any]]:
+        if frame.empty:
+            return []
+        candidates: list[pd.DataFrame] = []
+        for column in ("dynasty_value_points", "predicted_y1", "predicted_y3"):
+            if column in frame.columns:
+                candidates.append(frame.sort_values(column, ascending=False, na_position="last").head(limit))
+        if not candidates:
+            candidates = [frame.head(limit)]
+        selected = pd.concat(candidates, ignore_index=True).drop_duplicates("asset_id")
+        selected = selected.sort_values("dynasty_value_points", ascending=False, na_position="last").head(limit)
+        assets = []
+        for _, row in selected.iterrows():
+            model_value_raw = pd.to_numeric(row.get("dynasty_value_points"), errors="coerce")
+            model_value = float(model_value_raw) if pd.notna(model_value_raw) else 0.0
+            market_value = pd.to_numeric(row.get("market_equivalent_value"), errors="coerce")
+            market_percentile = pd.to_numeric(row.get("market_consensus_percentile"), errors="coerce")
+            has_market = pd.notna(market_value) and pd.notna(market_percentile)
+            assets.append({
+                "asset_id": str(row.get("asset_id")),
+                "asset_type": str(row.get("asset_type") or "nfl_player"),
+                "athlete_name": row.get("athlete_name"),
+                "label": row.get("athlete_name"),
+                "position": row.get("position"),
+                "team": row.get("team"),
+                "model_value": model_value,
+                "market_value": float(market_value) if has_market else model_value,
+                "market_proxy": not has_market,
+                "row": row.to_dict(),
+            })
+        return assets
+
+    @staticmethod
+    def _manager_trade_packages(assets: list[dict[str, Any]], max_size: int = 3) -> list[dict[str, Any]]:
+        packages = []
+        for size in range(1, max_size + 1):
+            for combo in combinations(assets, size):
+                model_value = sum(float(asset.get("model_value") or 0.0) for asset in combo)
+                market_value = sum(float(asset.get("market_value") or 0.0) for asset in combo)
+                if model_value <= 0.0:
+                    continue
+                packages.append({
+                    "assets": list(combo),
+                    "model_value": model_value,
+                    "market_value": market_value,
+                    "market_proxy_count": sum(bool(asset.get("market_proxy")) for asset in combo),
+                })
+        return packages
+
+    @staticmethod
+    def _manager_package_names(package: dict[str, Any]) -> str:
+        return ", ".join(str(asset.get("label") or asset.get("athlete_name") or "Asset") for asset in package.get("assets", []))
+
+    @staticmethod
+    def _manager_trade_asset_payload(asset: dict[str, Any]) -> dict[str, Any]:
+        fields = (
+            "asset_id", "asset_type", "athlete_name", "label", "position", "team",
+            "year", "round", "tier", "slot", "model_value", "market_value", "market_proxy",
+        )
+        return {field: asset.get(field) for field in fields if asset.get(field) is not None}
+
+    def _manager_trade_candidates(
+        self,
+        universe: pd.DataFrame,
+        roster: pd.DataFrame,
+        picks: list[dict[str, Any]],
+        owner_id: str,
+        owner_name: str,
+    ) -> list[dict[str, Any]]:
+        # Keep the package search bounded for full-roster leagues. The pool is
+        # intentionally focused on each team's highest-value movable assets;
+        # the lineup/waiver tools cover the long tail more efficiently.
+        player_assets = self._manager_trade_player_assets(roster, limit=8)
+        pick_assets = [self._manager_trade_pick_asset(pick, owner_id, owner_name) for pick in picks]
+        pick_assets.sort(key=lambda asset: float(asset.get("model_value") or 0.0), reverse=True)
+        return player_assets + pick_assets[:6]
+
+    def _manager_market_value_curve(self, universe: pd.DataFrame) -> None:
+        """Map market percentiles onto the model's value scale for package trades."""
+        if universe.empty or "market_consensus_percentile" not in universe.columns:
+            return
+        values = pd.to_numeric(universe.get("dynasty_value_points"), errors="coerce").dropna().sort_values(ascending=False).to_numpy()
+        if len(values) == 0:
+            return
+        percentiles = pd.to_numeric(universe["market_consensus_percentile"], errors="coerce")
+        indices = (1.0 - percentiles.clip(0.0, 1.0)) * (len(values) - 1)
+        mapped = pd.Series(np.nan, index=universe.index, dtype=float)
+        valid = indices.notna()
+        mapped.loc[valid] = np.interp(indices.loc[valid].to_numpy(), np.arange(len(values)), values)
+        universe["market_equivalent_value"] = mapped
+
+    def _manager_market_frame(self, universe: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+        available_sources = [item["source"] for item in self.market_source_status()["sources"] if item["available"]]
+        if not available_sources:
+            return universe, []
+        enriched, _ = self._attach_market_comparisons(universe, available_sources)
+        self._manager_market_value_curve(enriched)
+        return enriched, available_sources
+
+    def league_manager(self, payload: dict[str, Any]) -> dict[str, Any]:
+        active_board = self.active_model.get("board", pd.DataFrame())
+        metrics = self.active_model.get("metrics", {})
+        active_season = int(metrics.get("as_of_season", active_board["nfl_season"].max() if not active_board.empty else 2025))
+        try:
+            prospect_season = int(payload.get("prospect_season", max(self.available_model_seasons or [2026])))
+        except (TypeError, ValueError):
+            prospect_season = max(self.available_model_seasons or [2026])
+        prospect_season = prospect_season if prospect_season in self.model else max(self.available_model_seasons or [2026])
+        prospect_model = str(payload.get("prospect_model", "pre_draft")).lower()
+        settings = payload.get("settings") or {}
+        params = {str(key): str(value) for key, value in settings.items()}
+        slots = self._manager_slots(params)
+        try:
+            league_size = max(4, int(settings.get("teams", settings.get("league_size", 12))))
+        except (TypeError, ValueError):
+            league_size = 12
+        universe = self._manager_asset_universe(prospect_season, prospect_model)
+        if universe.empty:
+            return {"league": {}, "active_team": {}, "overview": [], "trades": [], "draft": [], "warnings": ["No dynasty asset universe is available."]}
+        universe, market_sources = self._manager_market_frame(universe)
+        raw_teams = payload.get("teams") or []
+        teams: list[dict[str, Any]] = []
+        seen_team_ids: set[str] = set()
+        for index, raw_team in enumerate(raw_teams):
+            if not isinstance(raw_team, dict):
+                continue
+            team_id = str(raw_team.get("id") or f"team-{index + 1}")
+            if team_id in seen_team_ids:
+                continue
+            seen_team_ids.add(team_id)
+            raw_starters = raw_team.get("starters") or raw_team.get("starting_lineup") or []
+            if isinstance(raw_starters, str):
+                raw_starters = [raw_starters]
+            teams.append({
+                "id": team_id,
+                "name": str(raw_team.get("name") or f"Team {index + 1}"),
+                "roster": [str(value) for value in (raw_team.get("roster") or [])],
+                "picks": raw_team.get("picks") or [],
+                "starters": [str(value) for value in raw_starters],
+            })
+        if not teams:
+            teams = [{"id": f"team-{index + 1}", "name": f"Team {index + 1}", "roster": [], "picks": [], "starters": []} for index in range(league_size)]
+        if len(teams) != league_size:
+            league_size = len(teams)
+        valid_assets = set(universe["asset_id"].astype(str))
+        owner_by_asset: dict[str, str] = {}
+        warnings: list[str] = []
+        snapshots: dict[str, dict[str, Any]] = {}
+        clean_teams: list[dict[str, Any]] = []
+        universe_lineups = {
+            horizon: self._manager_lineup(universe, horizon, slots)
+            for horizon in (1, 2, 3)
+        }
+        for team in teams:
+            roster_ids = []
+            for asset_id in team["roster"]:
+                if asset_id not in valid_assets:
+                    warnings.append(f"{team['name']}: {asset_id} is not in the current asset universe.")
+                    continue
+                if asset_id in owner_by_asset:
+                    warnings.append(f"{asset_id} appears on both {owner_by_asset[asset_id]} and {team['name']}; kept on {owner_by_asset[asset_id]}.")
+                    continue
+                owner_by_asset[asset_id] = team["id"]
+                roster_ids.append(asset_id)
+            clean_starters = [asset_id for asset_id in team["starters"] if asset_id in roster_ids]
+            clean_team = {**team, "roster": roster_ids, "starters": clean_starters}
+            clean_teams.append(clean_team)
+            snapshots[team["id"]] = self._manager_team_snapshot(
+                universe,
+                roster_ids,
+                team["picks"],
+                clean_starters,
+                slots,
+                league_size,
+                active_season,
+                team["name"],
+                universe_lineups,
+            )
+        active_team_id = str(payload.get("active_team_id") or payload.get("activeTeamId") or clean_teams[0]["id"])
+        if active_team_id not in snapshots:
+            active_team_id = clean_teams[0]["id"]
+        overview = []
+        for team in clean_teams:
+            snapshot = snapshots[team["id"]]
+            team_data = snapshot["team"]
+            overview.append({
+                "team_id": team["id"],
+                "team_name": team["name"],
+                "phase": team_data["phase"],
+                "roster_size": team_data["roster_size"],
+                "y1_score": team_data["lineup"]["y1"]["score"],
+                "y3_score": team_data["lineup"]["y3"]["score"],
+                "coverage": team_data["starter_coverage"],
+                "average_age": team_data["average_age"],
+                "value_rated_age": team_data["value_rated_age"],
+                "value_age_delta": team_data["value_age_delta"],
+                "young_value_share": team_data["young_value_share"],
+                "pick_value": team_data["pick_value"],
+                "needs": [need["position"] for need in team_data["needs"]],
+            })
+        active_snapshot = snapshots[active_team_id]
+        active_roster_ids = next(team["roster"] for team in clean_teams if team["id"] == active_team_id)
+        active_frame = universe[universe["asset_id"].isin(active_roster_ids)].copy()
+        team_frames = {
+            team["id"]: universe[universe["asset_id"].isin(team["roster"])].copy()
+            for team in clean_teams
+        }
+        active_needs = {need["position"] for need in active_snapshot["team"]["needs"]}
+        active_team = next(team for team in clean_teams if team["id"] == active_team_id)
+        active_picks = self._manager_picks(active_team["picks"], active_season + 1)
+        include_trades = payload.get("include_trades", True) not in (False, "false", "0", 0)
+        active_trade_assets = self._manager_trade_candidates(
+            universe, active_frame, active_picks, active_team_id, active_team["name"]
+        ) if include_trades else []
+        active_packages = self._manager_trade_packages(active_trade_assets, max_size=3)
+        # Search high-value asks first. A bounded search keeps the endpoint
+        # responsive without changing the advertised 1-to-3 asset range.
+        active_packages.sort(key=lambda package: package["model_value"], reverse=True)
+        active_baseline = active_snapshot["team"].get("auto_lineup", active_snapshot["team"]["lineup"])
+        trades: list[dict[str, Any]] = []
+        evaluated_pairs = 0
+        # Lineup scoring is the expensive part of the trade search. The UI
+        # only surfaces the top twelve deals, so a small per-partner budget is
+        # enough to find useful 1-to-3 asset combinations without making a
+        # roster refresh wait on thousands of equivalent packages.
+        max_pairs_per_partner = 96
+        max_total_pairs = 800
+        for partner in clean_teams:
+            if not include_trades:
+                break
+            if partner["id"] == active_team_id:
+                continue
+            partner_frame = team_frames[partner["id"]]
+            partner_picks = self._manager_picks(partner["picks"], active_season + 1)
+            partner_trade_assets = self._manager_trade_candidates(
+                universe, partner_frame, partner_picks, partner["id"], partner["name"]
+            )
+            partner_packages = self._manager_trade_packages(partner_trade_assets, max_size=3)
+            if not partner_packages:
+                continue
+            partner_packages.sort(key=lambda package: package["model_value"])
+            partner_model_values = [package["model_value"] for package in partner_packages]
+            partner_snapshot = snapshots[partner["id"]]
+            partner_baseline = partner_snapshot["team"].get("auto_lineup", partner_snapshot["team"]["lineup"])
+            partner_pairs_evaluated = 0
+            partner_trade_count = 0
+            for give_package in active_packages:
+                target = give_package["model_value"]
+                left = bisect_left(partner_model_values, target * 0.35)
+                right = bisect_right(partner_model_values, target * 1.80)
+                nearby_packages = sorted(
+                    partner_packages[left:right],
+                    key=lambda package: abs(package["model_value"] - target),
+                )[:8]
+                give_ids = {asset["asset_id"] for asset in give_package["assets"]}
+                for receive_package in nearby_packages:
+                    receive_ids = {asset["asset_id"] for asset in receive_package["assets"]}
+                    model_delta = receive_package["model_value"] - give_package["model_value"]
+                    model_edge_threshold = max(4.0, give_package["model_value"] * 0.015)
+                    if model_delta < model_edge_threshold:
+                        continue
+                    if give_ids & receive_ids:
+                        continue
+                    market_delta = receive_package["market_value"] - give_package["market_value"]
+                    market_relative_gap = abs(market_delta) / max(receive_package["market_value"], give_package["market_value"], 1.0)
+                    if market_relative_gap > 0.16:
+                        continue
+                    evaluated_pairs += 1
+                    partner_pairs_evaluated += 1
+                    if evaluated_pairs > max_total_pairs or partner_pairs_evaluated > max_pairs_per_partner:
+                        break
+                    active_after = active_frame[
+                        ~active_frame["asset_id"].astype(str).isin({asset["asset_id"] for asset in give_package["assets"] if asset.get("row")})
+                    ].copy()
+                    incoming_rows = [asset["row"] for asset in receive_package["assets"] if asset.get("row")]
+                    if incoming_rows:
+                        active_after = pd.concat([active_after, pd.DataFrame(incoming_rows)], ignore_index=True)
+                    partner_after = partner_frame[
+                        ~partner_frame["asset_id"].astype(str).isin({asset["asset_id"] for asset in receive_package["assets"] if asset.get("row")})
+                    ].copy()
+                    outgoing_rows = [asset["row"] for asset in give_package["assets"] if asset.get("row")]
+                    if outgoing_rows:
+                        partner_after = pd.concat([partner_after, pd.DataFrame(outgoing_rows)], ignore_index=True)
+                    active_y1_after = self._manager_lineup_score(active_after, 1, slots)
+                    active_y3_after = self._manager_lineup_score(active_after, 3, slots)
+                    partner_y1_after = self._manager_lineup_score(partner_after, 1, slots)
+                    partner_y3_after = self._manager_lineup_score(partner_after, 3, slots)
+                    active_delta_y1 = active_y1_after - active_baseline["y1"]["score"]
+                    active_delta_y3 = active_y3_after - active_baseline["y3"]["score"]
+                    partner_delta_y1 = partner_y1_after - partner_baseline["y1"]["score"]
+                    partner_delta_y3 = partner_y3_after - partner_baseline["y3"]["score"]
+                    market_fairness = max(0.0, 1.0 - market_relative_gap / 0.16)
+                    market_proxy_count = give_package["market_proxy_count"] + receive_package["market_proxy_count"]
+                    score = model_delta + 0.35 * max(active_delta_y1, 0.0) + 0.12 * max(active_delta_y3, 0.0) + 0.10 * max(partner_delta_y1, 0.0) + market_fairness * 8.0
+                    give_payload = [self._manager_trade_asset_payload(asset) for asset in give_package["assets"]]
+                    receive_payload = [self._manager_trade_asset_payload(asset) for asset in receive_package["assets"]]
+                    trades.append({
+                        "score": score,
+                        "partner_team_id": partner["id"],
+                        "partner_team_name": partner["name"],
+                        "give": give_payload,
+                        "receive": receive_payload,
+                        "give_assets": give_payload,
+                        "receive_assets": receive_payload,
+                        "give_count": len(give_payload),
+                        "receive_count": len(receive_payload),
+                        "model_value_delta": model_delta,
+                        "market_value_delta": market_delta,
+                        "active_delta_y1": active_delta_y1,
+                        "active_delta_y3": active_delta_y3,
+                        "partner_delta_y1": partner_delta_y1,
+                        "partner_delta_y3": partner_delta_y3,
+                        "fairness": market_fairness,
+                        "market_fairness": market_fairness,
+                        "market_relative_gap": market_relative_gap,
+                        "market_proxy_count": market_proxy_count,
+                        "market_sources": market_sources,
+                        "rationale": (
+                            f"Model gains {model_delta:.1f} value points while the market package gap is "
+                            f"{market_relative_gap * 100:.0f}%. Adds {active_delta_y1:.1f} projected Y1 lineup points."
+                        ),
+                    })
+                    partner_trade_count += 1
+                if evaluated_pairs > max_total_pairs:
+                    break
+                # The nearby packages are already ordered by model proximity;
+                # after enough fair pairs, further combinations add little
+                # signal and make full-league refreshes unnecessarily slow.
+                if partner_pairs_evaluated >= max_pairs_per_partner or partner_trade_count >= max_pairs_per_partner:
+                    break
+            if evaluated_pairs > max_total_pairs:
+                break
+        unique_trade_keys = set()
+        deduped_trades = []
+        partner_counts: dict[str, int] = {}
+        give_anchor_counts: dict[str, int] = {}
+        receive_anchor_counts: dict[str, int] = {}
+        selected_asset_sets: list[tuple[str, set[str], set[str]]] = []
+        for trade in sorted(trades, key=lambda item: item["score"], reverse=True):
+            give_assets = trade["give_assets"]
+            receive_assets = trade["receive_assets"]
+            give_ids = {asset["asset_id"] for asset in give_assets}
+            receive_ids = {asset["asset_id"] for asset in receive_assets}
+            key = (
+                trade["partner_team_id"],
+                tuple(sorted(give_ids)),
+                tuple(sorted(receive_ids)),
+            )
+            if key in unique_trade_keys:
+                continue
+            partner_id = trade["partner_team_id"]
+            give_anchor = max(give_assets, key=lambda asset: float(asset.get("model_value") or 0.0))["asset_id"]
+            receive_anchor = max(receive_assets, key=lambda asset: float(asset.get("model_value") or 0.0))["asset_id"]
+            concept_key = (partner_id, give_anchor, receive_anchor)
+            if concept_key in unique_trade_keys:
+                continue
+            if partner_counts.get(partner_id, 0) >= 2:
+                continue
+            if give_anchor_counts.get(give_anchor, 0) >= 2 or receive_anchor_counts.get(receive_anchor, 0) >= 2:
+                continue
+            too_similar = False
+            for selected_partner, selected_give, selected_receive in selected_asset_sets:
+                if selected_partner != partner_id:
+                    continue
+                give_overlap = len(give_ids & selected_give) / max(min(len(give_ids), len(selected_give)), 1)
+                receive_overlap = len(receive_ids & selected_receive) / max(min(len(receive_ids), len(selected_receive)), 1)
+                combined_overlap = len((give_ids | receive_ids) & (selected_give | selected_receive)) / max(min(len(give_ids | receive_ids), len(selected_give | selected_receive)), 1)
+                if (give_overlap >= 0.67 and receive_overlap >= 0.67) or combined_overlap >= 0.80:
+                    too_similar = True
+                    break
+            if too_similar:
+                continue
+            unique_trade_keys.add(key)
+            unique_trade_keys.add(concept_key)
+            deduped_trades.append(trade)
+            partner_counts[partner_id] = partner_counts.get(partner_id, 0) + 1
+            give_anchor_counts[give_anchor] = give_anchor_counts.get(give_anchor, 0) + 1
+            receive_anchor_counts[receive_anchor] = receive_anchor_counts.get(receive_anchor, 0) + 1
+            selected_asset_sets.append((partner_id, give_ids, receive_ids))
+            if len(deduped_trades) >= 12:
+                break
+        available_assets = universe[~universe["asset_id"].isin(set(owner_by_asset))].copy()
+        available_prospects = available_assets[available_assets["asset_type"].eq("prospect")].copy()
+        if not available_prospects.empty:
+            available_prospect_values = pd.to_numeric(
+                available_prospects["dynasty_value_points"], errors="coerce"
+            ).fillna(0.0)
+            available_prospects["model_rank"] = available_prospect_values.rank(
+                method="first", ascending=False
+            ).astype(int)
+            # Keep the displayed recommendation score interpretable: model
+            # rank #1 is 100, rank #30 is 70, and ranks beyond 100 are zero.
+            # The actual rank is also returned explicitly beside the score.
+            available_prospects["model_rank_score"] = (
+                101.0 - available_prospects["model_rank"]
+            ).clip(lower=0.0, upper=100.0)
+        needs_for_draft = active_needs
+        draft: list[dict[str, Any]] = []
+        active_team = next(team for team in clean_teams if team["id"] == active_team_id)
+        active_picks = self._manager_picks(active_team["picks"], active_season + 1)
+        for pick in active_picks:
+            candidates = available_prospects.copy()
+            model_window = self._manager_model_pick_window(pick, team_size=league_size)
+            if model_window and not candidates.empty:
+                model_rank = pd.to_numeric(candidates["model_rank"], errors="coerce")
+                in_window = model_rank.ge(float(model_window["lower"])) & model_rank.le(float(model_window["upper"]))
+                # Keep the requested window as the anchor, while giving the
+                # manager a few adjacent model ranks as alternatives. This
+                # is deliberately model-only; no external mock ADP can move
+                # a player into or out of the recommendation set.
+                adjacent_buffer = 2.0
+                adjacent_window = model_rank.ge(max(1.0, float(model_window["lower"]) - adjacent_buffer)) & model_rank.le(
+                    float(model_window["upper"]) + adjacent_buffer
+                )
+                if bool(adjacent_window.any()):
+                    candidates = candidates[adjacent_window].copy()
+                    candidates["model_window_status"] = np.where(
+                        candidates["model_rank"].between(float(model_window["lower"]), float(model_window["upper"])),
+                        "IN MODEL WINDOW",
+                        "ADJACENT MODEL RANK",
+                    )
+                else:
+                    candidates["model_window_status"] = "MODEL ONLY"
+            else:
+                candidates["model_window_status"] = "MODEL ONLY"
+            candidates["fit_bonus"] = candidates["position"].astype(str).str.upper().isin(needs_for_draft).astype(float) * 8.0
+            candidates["draft_score"] = candidates["model_rank_score"] + candidates["fit_bonus"]
+            suggestions = []
+            for _, row in candidates.sort_values("draft_score", ascending=False).head(5).iterrows():
+                model_rank = int(row.get("model_rank")) if pd.notna(row.get("model_rank")) else None
+                if model_window and model_rank is not None:
+                    reason = f"Model ranks #{model_rank} for the {model_window['label']} window."
+                else:
+                    reason = "Best remaining model value."
+                if str(row.get("position")).upper() in needs_for_draft:
+                    reason += " Fills a current positional need."
+                suggestions.append({
+                    "asset_id": row.get("asset_id"),
+                    "athlete_name": row.get("athlete_name"),
+                    "position": row.get("position"),
+                    "school": row.get("team"),
+                    "dynasty_value_points": row.get("dynasty_value_points"),
+                    "draft_score": row.get("draft_score"),
+                    "model_rank_score": row.get("model_rank_score"),
+                    "model_rank": row.get("model_rank"),
+                    "model_window_status": row.get("model_window_status"),
+                    "grade": row.get("position_grade"),
+                    "uncertainty": row.get("uncertainty_band"),
+                    "reason": reason,
+                })
+            draft.append({"pick": pick, "model_window": model_window, "suggestions": _safe_value(suggestions)})
+        active_targets = available_assets if not active_needs else available_assets[
+            available_assets["position"].astype(str).str.upper().isin(active_needs)
+        ]
+        targets = [_clean_record(row.to_dict()) for _, row in active_targets.sort_values("dynasty_value_points", ascending=False).head(8).iterrows()]
+        waiver_adds = self._manager_waiver_adds(available_assets, active_frame, slots)
+        pick_board: dict[str, list[dict[str, Any]]] = {}
+        tier_order = {"exact": 0, "early": 1, "mid": 2, "late": 3}
+        for team in clean_teams:
+            for pick in self._manager_picks(team["picks"], active_season + 1):
+                item = {**pick, "team_id": team["id"], "team_name": team["name"]}
+                pick_board.setdefault(str(pick["year"]), []).append(item)
+        for year, picks in pick_board.items():
+            picks.sort(key=lambda pick: (
+                int(pick.get("round") or 99),
+                tier_order.get(str(pick.get("tier") or "mid"), 9),
+                int(pick.get("slot") or 99),
+                str(pick.get("team_name") or ""),
+            ))
+        return _clean_record({
+            "league": {
+                "name": str(payload.get("league_name") or payload.get("leagueName") or "My dynasty league"),
+                "teams": len(clean_teams),
+                "active_team_id": active_team_id,
+                "active_season": active_season,
+                "prospect_season": prospect_season,
+                "prospect_model": prospect_model,
+                "rostered_assets": len(owner_by_asset),
+                "universe_assets": len(universe),
+            },
+            "teams": clean_teams,
+            "active_team": active_snapshot,
+            "overview": overview,
+            "trades": deduped_trades,
+            "draft": draft,
+            "targets": targets,
+            "waiver_adds": waiver_adds,
+            "pick_board": pick_board,
+            "draft_market": {
+                "available": False,
+                "mode": "model-only",
+                "reason": "External mock drafts are temporarily excluded from draft recommendations.",
+                "year": 2027,
+            },
+            "trade_market": {
+                "sources": market_sources,
+                "mode": "model-positive / market-fair",
+                "max_package_size": 3,
+                "market_fairness_tolerance": 0.16,
+                "deferred": not include_trades,
+            },
+            "trade_analysis_deferred": not include_trades,
+            "warnings": warnings[:25],
+        })
+
+    def prospects(self, params: dict[str, str]) -> dict[str, Any]:
+        default_season = max(self.available_model_seasons or [2026])
+        try:
+            season = int(params.get("season", default_season))
+        except ValueError:
+            season = default_season
+        season = season if season in self.model else default_season
+        pool = params.get("pool", "board").lower()
+        boarded_only = pool == "boarded" or _truthy(params.get("boarded_only", "false"))
+        position = params.get("position", "ALL").upper()
+        tier = params.get("tier", "ALL")
+        search = params.get("q", "").strip().lower()
+        sort = params.get("sort", "grade").lower()
+        direction = params.get("direction", "").lower()
+        default_sort_directions = {
+            "grade": "asc", "name": "asc", "position": "asc", "tier": "asc", "snapshot": "desc",
+            "certainty": "asc",
+        }
+        if direction not in {"asc", "desc"}:
+            direction = default_sort_directions.get(sort, "desc")
+        metric = params.get("metric", "").lower()
+        volume_field = params.get("volume_field", "").lower()
+        try:
+            metric_min = float(params["metric_min"]) if params.get("metric_min", "").strip() else None
+        except ValueError:
+            metric_min = None
+        try:
+            volume_min = float(params["volume_min"]) if params.get("volume_min", "").strip() else None
+        except ValueError:
+            volume_min = None
+        model_mode = params.get("model", "pre_draft").lower()
+        pipeline = params.get("pipeline", "rolling").lower()
+        snapshot_stage = self._normalize_snapshot_stage(params.get("snapshot_stage", "latest"))
+
+        artifact = self._artifact(season, model_mode)
+        rolling_pipeline = pipeline == "rolling" and self.rolling_model.get("available")
+        if rolling_pipeline:
+            frame = self._rolling_predictions_for_view(season, snapshot_stage)
+            from_prediction_pool = True
+            response_summary = self.rolling_summary(season, snapshot_stage)
+        else:
+            # "Boarded only" is the user-maintained allowlist and should be able to
+            # surface any eligible player, not just the smaller generated board.
+            from_prediction_pool = pool == "all" or boarded_only
+            if from_prediction_pool:
+                frame = self._current_predictions(season, model_mode)
+            else:
+                frame = artifact["board"].copy()
+            response_summary = self.model_summary(season, model_mode)
+        if frame.empty:
+            return {
+                "season": season,
+                "pool": pool,
+                "boarded_only": boarded_only,
+                "pipeline": "rolling" if rolling_pipeline else "v5",
+                "snapshot_stage": snapshot_stage,
+                "total": 0,
+                "rows": [],
+                "rank_scope": "combined eligible pool" if from_prediction_pool and position == "ALL" else "full eligible pool" if from_prediction_pool else "board artifact",
+                "rank_driver": "sample-adjusted draftability + position-normalized value + positional outlier bonus" if rolling_pipeline else "projected value",
+                "filters": {
+                    "sort": sort,
+                    "direction": direction,
+                    "metric": metric or None,
+                    "metric_min": metric_min,
+                    "volume_field": volume_field or None,
+                    "volume_min": volume_min,
+                },
+                "summary": response_summary,
+                "model_mode_requested": artifact["requested_mode"],
+                "model_mode_effective": "rolling" if rolling_pipeline else artifact["effective_mode"],
+                "model_mode_available": True if rolling_pipeline else artifact["post_draft_available"],
+            }
+        frame["player_id_key"] = frame["player_id"].map(_key)
+        frame = self._attach_context(frame, season)
+        if from_prediction_pool:
+            frame = self._assign_prediction_ranks(frame, model_mode, combined=position == "ALL")
+        frame = self._apply_boarded_filter(frame, season)
+        if boarded_only:
+            frame = frame[frame["is_boarded"]].copy()
+        if position != "ALL":
+            frame = frame[frame["final_position"].astype(str).str.upper().eq(position)]
+        if tier != "ALL" and "board_tier" in frame:
+            frame = frame[frame["board_tier"].astype(str).eq(tier)]
+        if search:
+            haystack = frame["athlete_name"].fillna("").astype(str) + " " + frame["school"].fillna("").astype(str)
+            frame = frame[haystack.str.lower().str.contains(re.escape(search), na=False)]
+
+        position_values = frame.get("final_position", frame.get("position", pd.Series("", index=frame.index))).astype(str).str.upper()
+
+        def metric_values(name: str) -> pd.Series:
+            columns = {
+                "explosive_rate": "current_explosive_rate",
+                "epa_play": "current_position_epa_per_play",
+                "pass_epa_play": "current_pass_epa_per_play",
+                "rush_epa_play": "current_rush_epa_per_play",
+                "receiving_epa_play": "current_receiving_epa_per_play",
+                "fp_per_game": "current_fp_per_game",
+                "opportunity_per_game": "current_opportunity_per_game",
+                "yards_per_opportunity": "current_yards_per_opportunity",
+                "risk_adjusted_3yr": "risk_adjusted_score_3yr",
+            }
+            if name == "share":
+                values = pd.to_numeric(frame.get("current_receiving_yard_share", pd.Series(np.nan, index=frame.index)), errors="coerce")
+                values = values.where(~position_values.eq("QB"), pd.to_numeric(frame.get("current_pass_yard_share", pd.Series(np.nan, index=frame.index)), errors="coerce"))
+                values = values.where(~position_values.eq("RB"), pd.to_numeric(frame.get("current_rush_yard_share", pd.Series(np.nan, index=frame.index)), errors="coerce"))
+                return values
+            column = columns.get(name, name if name in frame.columns else "")
+            if not column:
+                return pd.Series(np.nan, index=frame.index, dtype=float)
+            return pd.to_numeric(frame[column], errors="coerce")
+
+        volume_columns = {
+            "games": "current_games",
+            "opportunity": "current_opportunity",
+            "pass_attempts": "pass_attempts",
+            "pass_plays": "pass_play_count",
+            "rush_attempts": "rush_attempts",
+            "rush_plays": "rush_play_count",
+            "targets": "targets",
+            "target_plays": "target_play_count",
+            "native_plays": "current_explosive_denominator",
+            "receptions": "receptions",
+            "pass_yards": "pass_yards",
+            "rush_yards": "rush_yards",
+            "receiving_yards": "receiving_yards",
+        }
+        if metric and metric_min is not None:
+            metric_frame = metric_values(metric)
+            frame = frame[metric_frame.ge(metric_min).fillna(False)].copy()
+            position_values = frame.get("final_position", frame.get("position", pd.Series("", index=frame.index))).astype(str).str.upper()
+        if volume_field and volume_min is not None and volume_field in volume_columns:
+            volume_values = pd.to_numeric(frame.get(volume_columns[volume_field]), errors="coerce")
+            frame = frame[volume_values.ge(volume_min).fillna(False)].copy()
+
+        ascending = direction == "asc"
+        combined_sort = from_prediction_pool and position == "ALL" and "fantasy_grade_combined" in frame.columns
+        if sort in {"explosive_rate", "epa_play", "pass_epa_play", "rush_epa_play", "receiving_epa_play", "fp_per_game", "opportunity_per_game", "yards_per_opportunity", "share"}:
+            frame = frame.assign(_sort_metric=metric_values(sort)).sort_values("_sort_metric", ascending=ascending, na_position="last")
+        elif sort == "projection":
+            projection_column = "primary_board_score_3yr" if "primary_board_score_3yr" in frame.columns else "predicted_blend_hurdle_3yr"
+            frame = frame.sort_values(projection_column, ascending=ascending, na_position="last")
+        elif sort == "active":
+            active_column = "conditional_active_score_3yr" if "conditional_active_score_3yr" in frame.columns else "predicted_hgb_active_3yr"
+            frame = frame.sort_values(active_column, ascending=ascending, na_position="last")
+        elif sort == "ceiling":
+            ceiling_column = "fantasy_grade_ceiling" if "fantasy_grade_ceiling" in frame.columns else "fantasy_grade_ridge_hurdle"
+            frame = frame.sort_values(ceiling_column, ascending=ascending, na_position="last")
+        elif sort in {"model_grade", "grade_value"}:
+            grade_column = "fantasy_grade_combined" if combined_sort else "fantasy_grade_active" if "fantasy_grade_active" in frame.columns else "fantasy_grade_absolute"
+            frame = frame.sort_values(grade_column, ascending=ascending, na_position="last")
+        elif sort == "team_fpi":
+            frame = frame.sort_values("team_fpi", ascending=ascending, na_position="last")
+        elif sort == "draftability":
+            draftability_column = "draftability_score" if "draftability_score" in frame.columns else "probability_hgb_drafted"
+            frame = frame.sort_values(draftability_column, ascending=ascending, na_position="last")
+        elif sort == "entry":
+            entry_sort_column = (
+                "probability_hgb_hurdle_entry_3yr"
+                if rolling_pipeline and "probability_hgb_hurdle_entry_3yr" in frame
+                else "probability_post_draft_entry_y1"
+                if artifact["effective_mode"] == "post_draft" and "probability_post_draft_entry_y1" in frame
+                else "probability_hgb_hurdle_entry_y1"
+            )
+            frame = frame.sort_values(entry_sort_column, ascending=ascending, na_position="last")
+        elif sort == "position":
+            # Keep the active board order inside each position. Without this
+            # secondary key, pandas preserves the artifact's storage order,
+            # which makes players appear to reshuffle when position is chosen.
+            frame = frame.sort_values(
+                ["final_position", "board_rank"],
+                ascending=[ascending, True],
+                na_position="last",
+            )
+        elif sort == "snapshot":
+            frame = frame.sort_values("model_stage", ascending=ascending, na_position="last")
+        elif sort == "tier":
+            tier_order = {"Tier 1": 1, "Tier 2": 2, "Tier 3": 3, "Monitor": 4, "Watch": 5}
+            frame = frame.assign(_sort_metric=frame["board_tier"].map(tier_order).fillna(99)).sort_values("_sort_metric", ascending=ascending, na_position="last")
+        elif sort == "certainty":
+            frame = frame.sort_values("prediction_disagreement_3yr", ascending=ascending, na_position="last")
+        elif sort == "name":
+            frame = frame.sort_values("athlete_name", ascending=ascending, na_position="last")
+        else:
+            grade_column = "fantasy_grade_active" if "fantasy_grade_active" in frame.columns else "fantasy_grade_absolute"
+            frame = frame.sort_values(["board_rank", grade_column], ascending=[ascending, False], na_position="last")
+        frame = frame.drop(columns=["_sort_metric"], errors="ignore")
+
+        # A grouped position view needs the complete result; otherwise the
+        # 500-row safety cap can truncate the table inside the first position
+        # (for example, all QB rows) and make the sort look incorrect.
+        row_limit = len(frame) if sort == "position" and position == "ALL" else 500
+        rows = [self._prospect_row(row, season) for _, row in frame.head(row_limit).iterrows()]
+        combined_view = from_prediction_pool and position == "ALL" and "fantasy_grade_combined" in frame.columns
+        grade_column = "fantasy_grade_combined" if combined_view else "fantasy_grade_active" if "fantasy_grade_active" in frame.columns else "fantasy_grade_absolute"
+        grades = pd.to_numeric(frame.get(grade_column), errors="coerce")
+        risk_scores = pd.to_numeric(frame["risk_adjusted_score_3yr"], errors="coerce") if "risk_adjusted_score_3yr" in frame else pd.Series(dtype=float)
+        active_column = "conditional_active_score_3yr" if "conditional_active_score_3yr" in frame else "predicted_hgb_active_3yr"
+        active_scores = pd.to_numeric(frame[active_column], errors="coerce") if active_column in frame else pd.Series(dtype=float)
+        entry_column = (
+            "probability_hgb_hurdle_entry_3yr"
+            if rolling_pipeline and "probability_hgb_hurdle_entry_3yr" in frame
+            else "probability_post_draft_entry_y1"
+            if artifact["effective_mode"] == "post_draft" and "probability_post_draft_entry_y1" in frame
+            else "probability_hgb_hurdle_entry_y1"
+        )
+        entry_probabilities = pd.to_numeric(frame[entry_column], errors="coerce") if entry_column in frame else pd.Series(dtype=float)
+        ceiling_grades = pd.to_numeric(frame["fantasy_grade_ceiling"], errors="coerce") if "fantasy_grade_ceiling" in frame else pd.Series(dtype=float)
+        current_fp = pd.to_numeric(frame["current_fp_per_game"], errors="coerce") if "current_fp_per_game" in frame else pd.Series(dtype=float)
+        current_opportunity = pd.to_numeric(frame["current_opportunity_per_game"], errors="coerce") if "current_opportunity_per_game" in frame else pd.Series(dtype=float)
+        current_epa = pd.to_numeric(frame["current_adj_epa_per_opportunity"], errors="coerce") if "current_adj_epa_per_opportunity" in frame else pd.Series(dtype=float)
+        return {
+            "season": season,
+            "pool": pool,
+            "boarded_only": boarded_only,
+            "pipeline": "rolling" if rolling_pipeline else "v5",
+            "snapshot_stage": snapshot_stage,
+            "total": int(len(frame)),
+            "rows": rows,
+            "rank_scope": "combined eligible pool" if combined_view else "full eligible pool" if from_prediction_pool else "board artifact",
+            "rank_driver": (
+                "sample-adjusted draftability + position-normalized value + positional outlier bonus"
+                if rolling_pipeline
+                else "projected value"
+            ),
+            "filters": {
+                "sort": sort,
+                "direction": direction,
+                "metric": metric or None,
+                "metric_min": metric_min,
+                "volume_field": volume_field or None,
+                "volume_min": volume_min,
+            },
+            "boarded_file": str(BOARDED_PLAYERS_PATH.relative_to(ROOT)),
+            "summary": response_summary,
+            "model_mode_requested": "rolling" if rolling_pipeline else artifact["requested_mode"],
+            "model_mode_effective": "rolling" if rolling_pipeline else artifact["effective_mode"],
+            "model_mode_available": True if rolling_pipeline else artifact["post_draft_available"],
+            "view_stats": _clean_record({
+                "avg_grade": grades.mean() if not grades.empty else None,
+                "avg_risk_score": risk_scores.mean() if not risk_scores.empty else None,
+                "avg_active_score": active_scores.mean() if not active_scores.empty else None,
+                "avg_entry": entry_probabilities.mean() if not entry_probabilities.empty else None,
+                "avg_draftability": pd.to_numeric(frame.get("draftability_score"), errors="coerce").mean() if "draftability_score" in frame else None,
+                "avg_ceiling_grade": ceiling_grades.mean() if not ceiling_grades.empty else None,
+                "avg_current_fp_per_game": current_fp.mean() if not current_fp.empty else None,
+                "avg_current_opportunity_per_game": current_opportunity.mean() if not current_opportunity.empty else None,
+                "avg_current_adj_epa_per_opportunity": current_epa.mean() if not current_epa.empty else None,
+                "avg_current_position_epa_per_play": pd.to_numeric(frame.get("current_position_epa_per_play"), errors="coerce").mean() if "current_position_epa_per_play" in frame else None,
+                "nfl_linked": int(frame.get("has_nfl_identity", pd.Series(dtype=bool)).map(_truthy).sum()) if "has_nfl_identity" in frame else 0,
+                "tier_one": int(frame.get("board_tier", pd.Series(dtype=str)).astype(str).eq("Tier 1").sum()) if "board_tier" in frame else 0,
+            }),
+        }
+
+    def prospect(
+        self,
+        season: int,
+        player_id: str,
+        model_mode: str = "pre_draft",
+        pipeline: str = "rolling",
+        snapshot_stage: str = "latest",
+    ) -> dict[str, Any] | None:
+        if pipeline.lower() == "rolling" and self.rolling_model.get("available"):
+            snapshot_stage = self._normalize_snapshot_stage(snapshot_stage)
+            rolling = self._rolling_predictions_for_view(season, snapshot_stage)
+            player_key = _key(player_id)
+            row_frame = rolling[rolling["player_id"].map(_key).eq(player_key)] if not rolling.empty else pd.DataFrame()
+            if row_frame.empty:
+                return None
+            row = row_frame.iloc[0].copy()
+            context = self._context_for_ids({player_key}, season)
+            if not context.empty:
+                for key, value in context.iloc[0].to_dict().items():
+                    if key not in row or pd.isna(row.get(key)):
+                        row[key] = value
+            prospect = self._prospect_row(row, season)
+            history_frame = self.rolling_model["predictions"].copy()
+            history_frame = history_frame[history_frame["player_id"].map(_key).eq(player_key)].sort_values("season")
+            school_by_season = (
+                self.players[self.players["player_id_key"].eq(player_key)]
+                .sort_values("season")
+                .drop_duplicates("season", keep="last")
+                .set_index("season")["school"]
+                .to_dict()
+                if not self.players.empty and "school" in self.players
+                else {}
+            )
+            history_fields = [
+                "season", "class_season", "snapshot_season", "snapshot_label", "college_year", "model_stage",
+                "current_games", "current_fp_per_game", "current_opportunity", "current_opportunity_per_game",
+                "current_yards_per_opportunity", "current_yards_per_attempt", "current_yards_per_carry",
+                "current_yards_per_target", "current_adj_epa_per_opportunity", "current_position_epa_per_play",
+                "current_pass_epa_per_play", "current_rush_epa_per_play", "current_receiving_epa_per_play",
+                "current_explosive_plays", "current_explosive_denominator", "current_explosive_rate",
+                "current_team_opportunity_share", "current_pass_yard_share", "current_rush_yard_share",
+                "current_receiving_yard_share", "share_trend", "team_pass_rate", "team_opportunity_per_game",
+                "team_fpi", "team_epa_offense", "team_epa_defense", "fantasy_grade_active",
+                "probability_hgb_hurdle_entry_3yr", "predicted_snapshot_expected_ppg_3yr",
+                "stage_model_fallback", "confidence_factor", "stage_observed_rows", "experience_gap",
+            ]
+            snapshot_history = []
+            for _, history_row in history_frame.iterrows():
+                history_record = {field: history_row.get(field) for field in history_fields if field in history_row}
+                history_record["school"] = school_by_season.get(history_row.get("season"))
+                snapshot_history.append(_clean_record(history_record))
+            rolling_fields = [
+                "primary_board_model", "primary_board_score_3yr", "board_rank", "active_rank", "board_signal",
+                "uncertainty_band", "probability_hgb_drafted", "draftability_score", "draftability_sample_confidence", "draftability_status",
+                "draftability_sample_games_min", "combined_board_score", "combined_rank_driver",
+                "probability_hgb_hurdle_entry_y1",
+                "probability_hgb_hurdle_entry_3yr",
+                "predicted_snapshot_conditional_3yr", "predicted_snapshot_expected_3yr", "predicted_snapshot_ceiling_3yr",
+                "predicted_snapshot_conditional_ppg_3yr", "predicted_snapshot_expected_ppg_3yr",
+                "predicted_snapshot_conditional_games_3yr", "predicted_snapshot_draft_adjusted_3yr",
+                "predicted_snapshot_ceiling_ppg_3yr", "confidence_factor", "probability_hgb_useful_y3",
+                "stage_model_fallback", "stage_shrinkage_weight", "stage_observed_rows",
+                "experience_gap_shrinkage_weight", "experience_gap_reference_rows",
+                "annual_weight_y1", "annual_weight_y2", "annual_weight_y3",
+                "height_in", "weight_lbs", "age_at_snapshot", "age_minus_22",
+                "team_pass_rate", "team_opportunity_per_game", "team_fpi", "team_epa_offense",
+                "team_epa_defense", "team_fpi_missing", "current_team_count", "current_transfer_flag",
+                "career_transfer_seasons",
+                "current_yards_per_opportunity", "current_completion_rate", "current_catch_rate",
+                "current_pass_epa_per_play", "current_rush_epa_per_play", "current_receiving_epa_per_play",
+                "current_position_epa_per_play", "current_explosive_plays", "current_explosive_denominator",
+                "current_explosive_rate", "current_pass_yard_share", "current_rush_yard_share",
+                "current_receiving_yard_share", "current_team_opportunity_share", "share_trend",
+                "current_games", "current_opportunity", "current_opportunity_per_game", "current_fp_per_game",
+                "career_fp_per_game", "pass_attempts", "pass_yards", "pass_touchdowns", "rush_attempts",
+                "rush_yards", "rush_touchdowns", "targets", "receptions", "receiving_yards", "receiving_touchdowns",
+                "pass_play_count", "rush_play_count", "target_play_count", "team_opportunity_per_game",
+                "recruiting_composite", "recruiting_stars", "recruiting_national_rank", "recruiting_missing",
+                "predicted_hgb_hurdle_y1", "predicted_hgb_hurdle_y2", "predicted_hgb_hurdle_y3",
+                "predicted_hgb_active_y1", "predicted_hgb_active_y2", "predicted_hgb_active_y3",
+                "predicted_hgb_hurdle_3yr", "predicted_hgb_active_3yr", "fantasy_grade_active",
+                "fantasy_grade_absolute", "fantasy_grade_cohort", "fantasy_grade_risk_adjusted", "fantasy_grade_confidence_adjusted",
+                "grade_reference",
+                "fantasy_grade_ceiling", "risk_adjusted_score_3yr", "prediction_disagreement_3yr",
+                "prediction_disagreement_pct", "profile_support_n", "role_archetype", "profile_cluster",
+                "college_year", "model_stage", "roster_experience_years", "experience_gap",
+                "snapshot_season", "snapshot_label", "recruiting_missing",
+                "rolling_raw_score_3yr",
+            ]
+            return {
+                "season": season,
+                "model_mode_requested": "rolling",
+                "model_mode_effective": "rolling",
+                "model_mode_available": True,
+                "pipeline": "rolling",
+                "snapshot_stage": snapshot_stage,
+                "prospect": prospect,
+                "wr_sidecar": self._wr_sidecar_for_player(player_id, season) if str(prospect.get("position")) == "WR" else None,
+                "model": _clean_record({field: row.get(field) for field in rolling_fields}),
+                "snapshot_history": snapshot_history,
+                "features": _clean_record({
+                    field: row.get(field)
+                    for field in self.rolling_model.get("metrics", {}).get("feature_columns", [])
+                    if field in row
+                }),
+                "profile": self.profile(player_id),
+            }
+        if season not in self.model:
+            return None
+        artifact = self._artifact(season, model_mode)
+        player_key = _key(player_id)
+        board = artifact["board"]
+        prediction = self._current_predictions(season, model_mode)
+        board_row = board[board["player_id"].map(_key).eq(player_key)] if not board.empty else pd.DataFrame()
+        prediction_row = prediction[prediction["player_id"].map(_key).eq(player_key)] if not prediction.empty else pd.DataFrame()
+        if board_row.empty and prediction_row.empty:
+            return None
+        combined: dict[str, Any] = {}
+        if not prediction_row.empty:
+            combined.update(prediction_row.iloc[0].to_dict())
+        if not board_row.empty:
+            combined.update(board_row.iloc[0].to_dict())
+        row = pd.Series(combined)
+        context = self._context_for_ids({player_key}, season)
+        if not context.empty:
+            for key, value in context.iloc[0].to_dict().items():
+                if key not in combined or pd.isna(combined.get(key)):
+                    row[key] = value
+        prospect = self._prospect_row(row, season)
+
+        targets = artifact["targets"]
+        target_row = targets[targets["player_id"].map(_key).eq(player_key)] if not targets.empty else pd.DataFrame()
+        features: dict[str, Any] = {}
+        if not target_row.empty:
+            target = target_row.iloc[0]
+            feature_names = [
+                "final_games", "final_pass_attempts", "final_pass_yards", "final_pass_touchdowns", "final_interceptions",
+                "final_rush_attempts", "final_rush_yards", "final_rush_touchdowns", "final_targets", "final_receptions",
+                "final_receiving_yards", "final_receiving_touchdowns", "final_completion_rate", "final_catch_rate",
+                "final_pass_yards_per_attempt_adj", "final_rush_yards_per_carry_adj", "final_receiving_yards_per_target_adj",
+                "final_pass_epa_per_attempt_adj", "final_rush_epa_per_carry_adj", "final_receiving_epa_per_target_adj",
+                "final_pass_attempt_share", "final_rush_role_share", "final_receive_role_share", "final_target_share",
+                "final_pass_yard_share", "final_rush_yard_share", "final_receiving_yard_share", "final_strength_coverage",
+                "final_opponent_fpi_mean", "final_opponent_def_efficiency_mean", "final_adjustment_no_strength_rate",
+                "height_in", "weight_lbs", "age_at_final", "peak_college_fp_full_ppr_per_game",
+                "last_two_college_fp_full_ppr_per_game", "final_vs_peak_college_fp_per_game",
+                "final_college_fp_game_median_adj", "final_college_fp_game_p75_adj",
+                "final_college_fp_game_max_adj", "final_college_fp_game_cv_adj",
+                "final_college_fp_positive_game_rate_adj", "final_college_fp_10_plus_game_rate_adj",
+                "final_usage_5_plus_game_rate", "final_usage_10_plus_game_rate",
+                "final_usage_15_plus_game_rate", "final_late_season_fp_change_adj",
+                "final_late_season_usage_change",
+                "model_age_at_final", "first_college_age_est", "peak_college_age_est",
+                "early_college_fp_per_game", "college_fp_rate_slope",
+                "age_adjusted_early_fp_rate", "age_adjusted_final_fp_rate",
+                "age_adjusted_peak_fp_rate", "age_adjusted_last_two_fp_rate",
+                "final_pass_yard_share", "final_pass_touchdown_share", "final_rush_touchdown_share",
+                "final_receiving_touchdown_share", "final_team_pass_yards", "final_team_pass_touchdowns",
+                "final_team_rush_yards", "final_team_rush_touchdowns", "final_team_receiving_yards",
+                "final_team_receiving_touchdowns", "career_pass_yard_share", "career_pass_touchdown_share",
+                "career_rush_yard_share", "career_rush_touchdown_share", "career_receiving_yard_share",
+                "career_receiving_touchdown_share", "last_two_pass_yard_share", "last_two_pass_touchdown_share",
+                "last_two_rush_yard_share", "last_two_rush_touchdown_share", "last_two_receiving_yard_share",
+                "last_two_receiving_touchdown_share", "final_pass_yard_share_change", "final_receiving_yard_share_change",
+            ]
+            features = _clean_record({name: target.get(name) for name in feature_names if name in target})
+            for name in (
+                "model_age_at_final", "first_college_age_est", "peak_college_age_est",
+                "early_college_fp_per_game", "college_fp_rate_slope",
+                "age_adjusted_early_fp_rate", "age_adjusted_final_fp_rate",
+                "age_adjusted_peak_fp_rate", "age_adjusted_last_two_fp_rate",
+            ):
+                if name in row and pd.notna(row.get(name)):
+                    features[name] = row.get(name)
+
+        model_fields = [
+            "primary_board_model", "primary_board_score_3yr", "active_rank",
+            "board_signal", "uncertainty_band",
+            "predicted_hgb_hurdle_y1", "predicted_hgb_hurdle_y2", "predicted_hgb_hurdle_y3",
+            "predicted_hgb_active_y1", "predicted_hgb_active_y2", "predicted_hgb_active_y3",
+            "probability_hgb_hurdle_entry_y1", "probability_hgb_hurdle_entry_y2", "probability_hgb_hurdle_entry_y3",
+            "probability_hgb_useful_if_active_y1", "probability_hgb_useful_if_active_y2", "probability_hgb_useful_if_active_y3",
+            "predicted_hgb_ceiling_y1", "predicted_hgb_ceiling_y2", "predicted_hgb_ceiling_y3",
+            "predicted_blend_hurdle_y1", "predicted_blend_hurdle_y2", "predicted_blend_hurdle_y3",
+            "probability_blend_hurdle_entry_y1", "probability_blend_hurdle_entry_y2", "probability_blend_hurdle_entry_y3",
+            "probability_blend_hurdle_useful_y1", "probability_blend_hurdle_useful_y2", "probability_blend_hurdle_useful_y3",
+            "predicted_ridge_hurdle_3yr", "predicted_hgb_hurdle_3yr", "predicted_blend_hurdle_3yr",
+            "predicted_hgb_ceiling_3yr", "ceiling_spread_3yr", "ceiling_spread_pct", "fantasy_grade_ceiling",
+            "predicted_hgb_active_3yr", "conditional_active_score_3yr", "risk_adjusted_score_3yr", "predicted_calibrated_hurdle_3yr",
+            "predicted_profile_adjusted_3yr", "predicted_profile_adjusted_hurdle_y1", "predicted_profile_adjusted_hurdle_y2",
+            "predicted_profile_adjusted_hurdle_y3", "probability_profile_adjusted_entry_y1", "profile_entry_prior_weight",
+            "profile_entry_adjustment_factor", "fantasy_grade_profile_adjusted",
+            "probability_hgb_drafted", "probability_draft_blend_entry_y1", "probability_draft_adjusted_entry_y1",
+            "draftability_prior_weight", "draftability_combination",
+            "draftability_adjustment_factor", "predicted_draft_adjusted_3yr",
+            "predicted_draft_adjusted_hurdle_y1", "predicted_draft_adjusted_hurdle_y2",
+            "predicted_draft_adjusted_hurdle_y3", "fantasy_grade_draft_adjusted",
+            "post_draft_status", "post_draft_available", "draft_year", "draft_round", "draft_pick",
+            "draft_capital_score", "probability_post_draft_entry_y1", "probability_post_draft_useful_y3",
+            "predicted_post_draft_raw_y1", "predicted_post_draft_raw_y2", "predicted_post_draft_raw_y3",
+            "predicted_post_draft_y1", "predicted_post_draft_y2", "predicted_post_draft_y3",
+            "predicted_post_draft_3yr", "post_draft_multiplier", "fantasy_grade_post_draft", "post_draft_rank",
+            "predicted_calibrated_hurdle_3yr_unbounded", "calibration_extrapolation_ratio", "calibration_bound_flag",
+            "prediction_disagreement_3yr", "prediction_disagreement_pct",
+            "fantasy_grade_ridge_hurdle", "fantasy_grade_hgb_hurdle", "fantasy_grade_blend_hurdle",
+            "predicted_confidence_adjusted_3yr", "confidence_penalty", "fantasy_grade_absolute",
+            "fantasy_grade_active", "fantasy_grade_risk_adjusted",
+            "fantasy_grade_confidence_adjusted", "fantasy_grade_outcome_reference", "fantasy_grade_calibrated_unbounded",
+            "role_archetype", "role_support_n",
+            "role_ood_flag", "shallow_history_flag", "history_shrink_factor", "position_shrink_factor",
+            "profile_prior_entry_y1", "profile_prior_useful_y3", "profile_prior_3yr_mean", "profile_prior_support_n",
+            "final_pass_yard_share", "final_pass_touchdown_share", "final_rush_touchdown_share",
+            "final_receiving_touchdown_share", "final_team_pass_yards", "final_team_pass_touchdowns",
+            "final_team_rush_yards", "final_team_rush_touchdowns", "final_team_receiving_yards",
+            "final_team_receiving_touchdowns", "career_pass_yard_share", "career_pass_touchdown_share",
+            "career_rush_yard_share", "career_rush_touchdown_share", "career_receiving_yard_share",
+            "career_receiving_touchdown_share", "last_two_pass_yard_share", "last_two_pass_touchdown_share",
+            "last_two_rush_yard_share", "last_two_rush_touchdown_share", "last_two_receiving_yard_share",
+            "last_two_receiving_touchdown_share", "final_pass_yard_share_change", "final_receiving_yard_share_change",
+            "model_age_at_final", "age_at_final_imputed_flag", "first_college_age_est", "peak_college_age_est",
+            "early_college_fp_per_game", "college_fp_rate_slope", "age_minus_22", "age_x_final_fp_rate",
+            "age_x_peak_fp_rate", "age_adjusted_early_fp_rate", "age_adjusted_final_fp_rate", "age_adjusted_peak_fp_rate",
+            "age_adjusted_last_two_fp_rate",
+        ]
+        model_view = _clean_record({field: row.get(field) for field in model_fields})
+        return {
+            "season": season,
+            "model_mode_requested": artifact["requested_mode"],
+            "model_mode_effective": artifact["effective_mode"],
+            "model_mode_available": artifact["post_draft_available"],
+            "prospect": prospect,
+            "model": model_view,
+            "features": features,
+            "profile": self.profile(player_id),
+        }
+
+    def _nfl_rows(self, player_id: str) -> list[dict[str, Any]]:
+        key = _key(player_id)
+        rows = self.nfl_season[self.nfl_season["player_id_key"].eq(key)].copy()
+        if rows.empty:
+            return []
+        rows = rows.sort_values("nfl_season")
+        cols = [
+            "nfl_season", "nfl_teams", "nfl_position", "games_played_est", "offensive_opportunity",
+            "pass_yards", "pass_touchdowns", "interceptions", "rush_yards", "rush_touchdowns",
+            "targets", "receptions", "receiving_yards", "receiving_touchdowns",
+            "fantasy_points_non_ppr", "fantasy_points_half_ppr", "fantasy_points_full_ppr",
+            "fantasy_relevant", "nfl_game_played", "row_scope",
+        ]
+        return [_clean_record({col: row.get(col) for col in cols}) for _, row in rows.iterrows()]
+
+    def profile(self, player_id: str) -> dict[str, Any] | None:
+        key = _key(player_id)
+        rows = self.players[self.players["player_id_key"].eq(key)].copy()
+        if rows.empty:
+            linkage = self.linkage[self.linkage["player_id_key"].eq(key)]
+            if linkage.empty:
+                return None
+            identity = linkage.iloc[0].to_dict()
+            return {"identity": _clean_record(identity), "college": [], "nfl": self._nfl_rows(player_id), "career": {}}
+
+        rows = rows.sort_values("season")
+        identity = rows.iloc[-1].to_dict()
+        identity.update({
+            "player_id": identity.get("player_id"),
+            "athlete_name": identity.get("athlete_name"),
+            "position": identity.get("position"),
+            "school": identity.get("school"),
+        })
+        college_cols = [
+            "season", "school", "team_id", "athlete_name", "position", "games", "pass_attempts", "pass_yards",
+            "pass_touchdowns", "interceptions", "rush_attempts", "rush_yards", "rush_touchdowns", "targets",
+            "receptions", "receiving_yards", "receiving_touchdowns", "completion_rate", "yards_per_attempt",
+            "yards_per_carry", "yards_per_target", "catch_rate", "yards_per_attempt_adj", "yards_per_carry_adj",
+            "yards_per_target_adj", "pass_epa_per_attempt_adj", "rush_epa_per_carry_adj", "receiving_epa_per_target_adj",
+            "opponent_games_with_fpi", "opponent_fpi_mean", "opponent_def_efficiency_mean", "adjustment_no_strength",
+        ]
+        college = [_clean_record({col: row.get(col) for col in college_cols}) for _, row in rows.iterrows()]
+
+        career: dict[str, Any] = {}
+        for col in [
+            "games", "pass_attempts", "pass_yards", "pass_touchdowns", "interceptions", "rush_attempts", "rush_yards",
+            "rush_touchdowns", "targets", "receptions", "receiving_yards", "receiving_touchdowns",
+        ]:
+            career[col] = rows[col].sum(min_count=1) if col in rows else None
+        career["college_seasons"] = rows["season"].nunique()
+        career["teams"] = rows["school"].dropna().nunique()
+        career["full_ppr_college_proxy"] = (
+            rows["pass_yards"].fillna(0) * 0.04 + rows["pass_touchdowns"].fillna(0) * 4 - rows["interceptions"].fillna(0) * 2
+            + rows["rush_yards"].fillna(0) * 0.1 + rows["rush_touchdowns"].fillna(0) * 6
+            + rows["receptions"].fillna(0) * 1 + rows["receiving_yards"].fillna(0) * 0.1 + rows["receiving_touchdowns"].fillna(0) * 6
+        ).sum()
+
+        link = self.linkage[self.linkage["player_id_key"].eq(key)]
+        identity_clean = _clean_record(identity)
+        if not link.empty:
+            identity_clean.update(_clean_record(link.iloc[0].to_dict()))
+        return {
+            "identity": identity_clean,
+            "college": college,
+            "nfl": self._nfl_rows(player_id),
+            "career": _clean_record(career),
+        }
+
+    def filtered_players(self, params: dict[str, str]) -> dict[str, Any]:
+        frame = self.players.copy()
+        season = params.get("season", "ALL").upper()
+        position = params.get("position", "ALL").upper()
+        search = params.get("q", "").strip().lower()
+        sort = params.get("sort", "production").lower()
+        if season != "ALL":
+            try:
+                frame = frame[frame["season"].eq(int(season))]
+            except ValueError:
+                pass
+        if position != "ALL":
+            frame = frame[frame["position"].astype(str).str.upper().eq(position)]
+        frame = self._attach_context(frame)
+        if search:
+            haystack = frame["athlete_name"].fillna("").astype(str) + " " + frame["school"].fillna("").astype(str)
+            frame = frame[haystack.str.lower().str.contains(re.escape(search), na=False)]
+        if frame.empty:
+            return {"total": 0, "rows": [], "season": season}
+        # Show a player once, using the most recent row in the selected slice.
+        frame = frame.sort_values(["player_id_key", "season"])
+        latest = frame.groupby("player_id_key", as_index=False).tail(1).copy()
+        nfl_totals = self.nfl_career[["player_id_key", "fantasy_points_full_ppr", "fantasy_points_half_ppr", "fantasy_points_non_ppr", "last_season"]].copy()
+        latest = latest.merge(nfl_totals, on="player_id_key", how="left", suffixes=("", "_nfl"))
+        latest["career_seasons"] = frame.groupby("player_id_key")["season"].nunique().reindex(latest["player_id_key"]).to_numpy()
+        latest["career_games"] = frame.groupby("player_id_key")["games"].sum(min_count=1).reindex(latest["player_id_key"]).to_numpy()
+        latest["career_college_yards"] = (
+            frame.assign(_yards=frame["pass_yards"].fillna(0) + frame["rush_yards"].fillna(0) + frame["receiving_yards"].fillna(0))
+            .groupby("player_id_key")["_yards"].sum().reindex(latest["player_id_key"]).to_numpy()
+        )
+        if sort == "name":
+            latest = latest.sort_values("athlete_name")
+        elif sort == "nfl":
+            latest = latest.sort_values("fantasy_points_full_ppr", ascending=False, na_position="last")
+        elif sort == "season":
+            latest = latest.sort_values("season", ascending=False)
+        else:
+            latest = latest.sort_values("career_college_yards", ascending=False, na_position="last")
+        fields = [
+            "player_id", "athlete_name", "position", "season", "school", "games", "career_seasons", "career_games",
+            "career_college_yards", "fantasy_points_non_ppr", "fantasy_points_half_ppr", "fantasy_points_full_ppr",
+            "last_season", "has_nfl_identity",
+        ]
+        rows = [_clean_record({field: row.get(field) for field in fields}) for _, row in latest.head(500).iterrows()]
+        return {"total": int(len(latest)), "rows": rows, "season": season}
+
+    def summary(self) -> dict[str, Any]:
+        linkage = self.linkage
+        return _clean_record({
+            "players": int(self.players["player_id_key"].nunique()),
+            "player_season_rows": int(len(self.players)),
+            "college_seasons": self.available_seasons,
+            "nfl_linked_players": int(linkage["nfl_game_played"].map(_truthy).sum()),
+            "fantasy_relevant_players": int(linkage["fantasy_relevant"].map(_truthy).sum()),
+            "nfl_season_rows": int(len(self.nfl_season)),
+            "model_seasons": self.available_model_seasons,
+            "active_model_season": self.active_model.get("metrics", {}).get("as_of_season"),
+            "active_model_version": self.active_model.get("metrics", {}).get("model_version"),
+            "model_version": self.model_summary(max(self.available_model_seasons or [2026])).get("model_version"),
+        })
+
+
+STORE = ModelStore()
+
+
+class AppHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, directory=str(STATIC_DIR), **kwargs)
+
+    def end_headers(self) -> None:  # noqa: N802
+        # The local explorer is an actively edited artifact. Prevent a browser
+        # session from silently holding onto an older table shell or stylesheet.
+        if not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-store, max-age=0")
+        super().end_headers()
+
+    def _send_json(self, payload: Any, status: int = 200) -> None:
+        body = json.dumps(payload, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
+        try:
+            if path == "/api/summary":
+                return self._send_json(STORE.summary())
+            if path == "/api/model-summary":
+                season = int(query.get("season", max(STORE.available_model_seasons or [2026])))
+                return self._send_json(STORE.model_summary(season, query.get("model", "pre_draft")))
+            if path == "/api/prospects":
+                return self._send_json(STORE.prospects(query))
+            if path == "/api/dynasty":
+                return self._send_json(STORE.dynasty(query))
+            if path == "/api/market-sources":
+                return self._send_json(STORE.market_source_status())
+            if path == "/api/league-state":
+                return self._send_json(STORE.league_state())
+            if path == "/api/manager":
+                return self._send_json(STORE.manager(query))
+            if path.startswith("/api/prospect/"):
+                parts = path.split("/")
+                if len(parts) >= 5:
+                    result = STORE.prospect(
+                        int(parts[3]),
+                        parts[4],
+                        query.get("model", "pre_draft"),
+                        query.get("pipeline", "rolling"),
+                        query.get("snapshot_stage", "latest"),
+                    )
+                    return self._send_json(result or {"error": "prospect not found"}, 200 if result else 404)
+            if path.startswith("/api/dynasty-player/"):
+                asset_id = path.split("/", 3)[3]
+                result = STORE.dynasty_player(
+                    asset_id,
+                    query.get("asset_type", "nfl_player"),
+                    int(query.get("prospect_season", max(STORE.available_model_seasons or [2026]))),
+                    query.get("prospect_model", "pre_draft"),
+                )
+                return self._send_json(result or {"error": "asset not found"}, 200 if result else 404)
+            if path == "/api/players":
+                return self._send_json(STORE.filtered_players(query))
+            if path.startswith("/api/profile/"):
+                result = STORE.profile(path.split("/", 3)[3])
+                return self._send_json(result or {"error": "player not found"}, 200 if result else 404)
+            if path.startswith("/api/player/"):
+                result = STORE.profile(path.split("/", 3)[3])
+                return self._send_json(result or {"error": "player not found"}, 200 if result else 404)
+            return super().do_GET()
+        except (ValueError, KeyError, IndexError) as exc:
+            return self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:  # pragma: no cover - keep the local explorer alive for malformed rows.
+            return self._send_json({"error": str(exc)}, 500)
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length else b"{}"
+            payload = json.loads(body.decode("utf-8"))
+            if path == "/api/league-state":
+                return self._send_json(STORE.save_league_state(payload if isinstance(payload, dict) else {}))
+            if path == "/api/league-manager":
+                return self._send_json(STORE.league_manager(payload if isinstance(payload, dict) else {}))
+            return self._send_json({"error": "Unknown POST route."}, 404)
+        except (ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+            return self._send_json({"error": str(exc)}, 400)
+        except Exception as exc:  # pragma: no cover - keep the local explorer alive for malformed rows.
+            return self._send_json({"error": str(exc)}, 500)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Serve the Dynasty Model scouting lab.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    server = ThreadingHTTPServer((args.host, args.port), AppHandler)
+    print(f"Scouting lab: http://{args.host}:{args.port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1710 @@
+{
+  "model_version": "unified_bayesian_walk_forward_backtest_v1",
+  "college_entry_horizon_seasons": 2,
+  "college_folds": [
+    {
+      "fold_type": "college_entry",
+      "fold_season": 2017,
+      "translation_rows": 210,
+      "prior_players": 2793,
+      "target_players": 1350,
+      "entry": {
+        "n": 1350.0,
+        "brier": 0.17616797405869647,
+        "auc": 0.8890089772927302
+      },
+      "production": {
+        "y1": {
+          "n": 129.0,
+          "spearman": 0.4982365347484773,
+          "mae": 37.92162414579024,
+          "coverage_80": 0.8294573643410853,
+          "position_mean_baseline_mae": 44.82203709539779
+        },
+        "y2": {
+          "n": 125.0,
+          "spearman": 0.4465175814699568,
+          "mae": 48.753401824565444,
+          "coverage_80": 0.776,
+          "position_mean_baseline_mae": 58.8773389937107
+        },
+        "y3": {
+          "n": 103.0,
+          "spearman": 0.29595351158412025,
+          "mae": 56.55709573209465,
+          "coverage_80": 0.7281553398058253,
+          "position_mean_baseline_mae": 61.839800403839256
+        }
+      }
+    },
+    {
+      "fold_type": "college_entry",
+      "fold_season": 2018,
+      "translation_rows": 326,
+      "prior_players": 4267,
+      "target_players": 1469,
+      "entry": {
+        "n": 1469.0,
+        "brier": 0.13938058138030834,
+        "auc": 0.8971413950447057
+      },
+      "production": {
+        "y1": {
+          "n": 118.0,
+          "spearman": 0.31084708222520646,
+          "mae": 43.8056372255076,
+          "coverage_80": 0.8050847457627118,
+          "position_mean_baseline_mae": 48.139701093763044
+        },
+        "y2": {
+          "n": 115.0,
+          "spearman": 0.29799712261080924,
+          "mae": 52.65523705675178,
+          "coverage_80": 0.7913043478260869,
+          "position_mean_baseline_mae": 58.736933786476044
+        },
+        "y3": {
+          "n": 106.0,
+          "spearman": 0.1292010277383969,
+          "mae": 64.01849756089243,
+          "coverage_80": 0.7735849056603774,
+          "position_mean_baseline_mae": 66.62752194807288
+        }
+      }
+    },
+    {
+      "fold_type": "college_entry",
+      "fold_season": 2019,
+      "translation_rows": 451,
+      "prior_players": 5617,
+      "target_players": 1583,
+      "entry": {
+        "n": 1583.0,
+        "brier": 0.12210922897479412,
+        "auc": 0.9216899862825789
+      },
+      "production": {
+        "y1": {
+          "n": 135.0,
+          "spearman": 0.4288527042317233,
+          "mae": 44.62583993866158,
+          "coverage_80": 0.837037037037037,
+          "position_mean_baseline_mae": 50.49133531977978
+        },
+        "y2": {
+          "n": 131.0,
+          "spearman": 0.38545178630893717,
+          "mae": 54.64252068446495,
+          "coverage_80": 0.7938931297709924,
+          "position_mean_baseline_mae": 62.744211955895096
+        },
+        "y3": {
+          "n": 116.0,
+          "spearman": 0.3839650457673125,
+          "mae": 58.05167044674322,
+          "coverage_80": 0.8189655172413793,
+          "position_mean_baseline_mae": 67.29767711598747
+        }
+      }
+    },
+    {
+      "fold_type": "college_entry",
+      "fold_season": 2020,
+      "translation_rows": 559,
+      "prior_players": 7086,
+      "target_players": 662,
+      "entry": {
+        "n": 662.0,
+        "brier": 0.1262726424528991,
+        "auc": 0.935441083306937
+      },
+      "production": {
+        "y1": {
+          "n": 89.0,
+          "spearman": 0.4049810762581158,
+          "mae": 47.67610181859063,
+          "coverage_80": 0.7640449438202247,
+          "position_mean_baseline_mae": 54.48103429923123
+        },
+        "y2": {
+          "n": 88.0,
+          "spearman": 0.29201627701913513,
+          "mae": 52.38391437408551,
+          "coverage_80": 0.8295454545454546,
+          "position_mean_baseline_mae": 57.67969218500798
+        },
+        "y3": {
+          "n": 78.0,
+          "spearman": 0.27943649050981056,
+          "mae": 50.89841822659787,
+          "coverage_80": 0.8589743589743589,
+          "position_mean_baseline_mae": 56.241743589743585
+        }
+      }
+    },
+    {
+      "fold_type": "college_entry",
+      "fold_season": 2021,
+      "translation_rows": 697,
+      "prior_players": 8669,
+      "target_players": 1289,
+      "entry": {
+        "n": 1289.0,
+        "brier": 0.1285340863925463,
+        "auc": 0.9113343115520185
+      },
+      "production": {
+        "y1": {
+          "n": 111.0,
+          "spearman": 0.3387492848383223,
+          "mae": 40.29038284086524,
+          "coverage_80": 0.8468468468468469,
+          "position_mean_baseline_mae": 41.77967057967058
+        },
+        "y2": {
+          "n": 105.0,
+          "spearman": 0.4368941061877912,
+          "mae": 56.263926925905764,
+          "coverage_80": 0.7714285714285715,
+          "position_mean_baseline_mae": 66.85292129131032
+        },
+        "y3": {
+          "n": 92.0,
+          "spearman": 0.315940578366159,
+          "mae": 62.711026265094816,
+          "coverage_80": 0.7391304347826086,
+          "position_mean_baseline_mae": 67.07020142379791
+        }
+      }
+    },
+    {
+      "fold_type": "college_entry",
+      "fold_season": 2022,
+      "translation_rows": 792,
+      "prior_players": 9331,
+      "target_players": 1329,
+      "entry": {
+        "n": 1329.0,
+        "brier": 0.127301192561669,
+        "auc": 0.8864258267349792
+      },
+      "production": {
+        "y1": {
+          "n": 113.0,
+          "spearman": 0.26583234378420045,
+          "mae": 49.90676295212207,
+          "coverage_80": 0.7168141592920354,
+          "position_mean_baseline_mae": 53.02007928419694
+        },
+        "y2": {
+          "n": 94.0,
+          "spearman": 0.13741112656956425,
+          "mae": 65.77524046667314,
+          "coverage_80": 0.6808510638297872,
+          "position_mean_baseline_mae": 67.71737697763228
+        },
+        "y3": {
+          "n": 0.0,
+          "spearman": null,
+          "mae": null,
+          "coverage_80": null
+        }
+      }
+    }
+  ],
+  "nfl_folds": [
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2019,
+      "fold_week": 4,
+      "n": 675.0,
+      "next4": {
+        "n": 406.0,
+        "spearman": 0.7025696075463593,
+        "mae": 12.905266913242968,
+        "coverage_80": 0.5221674876847291,
+        "current_ppg_baseline_mae": 14.569474548440066
+      },
+      "next_season": {
+        "n": 435.0,
+        "spearman": 0.6074630465116324,
+        "mae": 53.25043576033122,
+        "coverage_80": 0.5241379310344828,
+        "current_ppg_baseline_mae": 66.96047892720307
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 406.0,
+            "spearman": 0.7246394666080257,
+            "mae": 12.177797731919073,
+            "coverage_80": 0.5344827586206896,
+            "current_ppg_baseline_mae": 14.569474548440066
+          },
+          "next_season": {
+            "n": 435.0,
+            "spearman": 0.6182234210158039,
+            "mae": 51.50480587037586,
+            "coverage_80": 0.4942528735632184,
+            "current_ppg_baseline_mae": 66.96047892720307
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 406.0,
+            "spearman": 0.7246394666080257,
+            "mae": 12.177797731919073
+          },
+          "next_season": {
+            "n": 435.0,
+            "spearman": 0.6182234210158039,
+            "mae": 51.50480587037586
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 406.0,
+            "spearman": 0.7105748281998958,
+            "mae": 13.170329856697311
+          },
+          "next_season": {
+            "n": 435.0,
+            "spearman": 0.6132654940247939,
+            "mae": 53.78928300994544
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 406.0,
+            "spearman": 0.7085160480468402,
+            "mae": 13.004658646585039
+          },
+          "next_season": {
+            "n": 435.0,
+            "spearman": 0.6136235681002571,
+            "mae": 53.403950439793235
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2019,
+      "fold_week": 8,
+      "n": 691.0,
+      "next4": {
+        "n": 395.0,
+        "spearman": 0.6872980357124407,
+        "mae": 12.638767249212407,
+        "coverage_80": 0.7873417721518987,
+        "current_ppg_baseline_mae": 15.213888607594939
+      },
+      "next_season": {
+        "n": 448.0,
+        "spearman": 0.6453988982486684,
+        "mae": 50.80678720812269,
+        "coverage_80": 0.8080357142857143,
+        "current_ppg_baseline_mae": 58.62851387117347
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 395.0,
+            "spearman": 0.6829211857359065,
+            "mae": 11.972975740323,
+            "coverage_80": 0.7924050632911392,
+            "current_ppg_baseline_mae": 15.213888607594939
+          },
+          "next_season": {
+            "n": 448.0,
+            "spearman": 0.6563427750150863,
+            "mae": 48.35055895490778,
+            "coverage_80": 0.8258928571428571,
+            "current_ppg_baseline_mae": 58.62851387117347
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 395.0,
+            "spearman": 0.6829211857359065,
+            "mae": 11.972975740323
+          },
+          "next_season": {
+            "n": 448.0,
+            "spearman": 0.6563427750150863,
+            "mae": 48.35055895490778
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 395.0,
+            "spearman": 0.6847131580399533,
+            "mae": 13.08757998140729
+          },
+          "next_season": {
+            "n": 448.0,
+            "spearman": 0.6487620810562444,
+            "mae": 51.53476241051028
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 395.0,
+            "spearman": 0.6870397525452113,
+            "mae": 12.886848588633088
+          },
+          "next_season": {
+            "n": 448.0,
+            "spearman": 0.6490103307545237,
+            "mae": 51.065036769609954
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2019,
+      "fold_week": 12,
+      "n": 643.0,
+      "next4": {
+        "n": 382.0,
+        "spearman": 0.7142920144598807,
+        "mae": 12.734950335493737,
+        "coverage_80": 0.7591623036649214,
+        "current_ppg_baseline_mae": 12.851759751592214
+      },
+      "next_season": {
+        "n": 415.0,
+        "spearman": 0.6326488289722847,
+        "mae": 51.462005619928995,
+        "coverage_80": 0.8096385542168675,
+        "current_ppg_baseline_mae": 61.37553679305969
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 382.0,
+            "spearman": 0.7144509189995529,
+            "mae": 12.913371085389539,
+            "coverage_80": 0.7329842931937173,
+            "current_ppg_baseline_mae": 12.851759751592214
+          },
+          "next_season": {
+            "n": 415.0,
+            "spearman": 0.6456558663759108,
+            "mae": 48.37969070614342,
+            "coverage_80": 0.8072289156626506,
+            "current_ppg_baseline_mae": 61.37553679305969
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 382.0,
+            "spearman": 0.7144509189995529,
+            "mae": 12.913371085389539
+          },
+          "next_season": {
+            "n": 415.0,
+            "spearman": 0.6456558663759108,
+            "mae": 48.37969070614342
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 382.0,
+            "spearman": 0.7139838349189993,
+            "mae": 12.874426842168907
+          },
+          "next_season": {
+            "n": 415.0,
+            "spearman": 0.631234046049177,
+            "mae": 52.560385341936716
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 382.0,
+            "spearman": 0.7140386439288905,
+            "mae": 12.794982795352777
+          },
+          "next_season": {
+            "n": 415.0,
+            "spearman": 0.6334070962023767,
+            "mae": 51.914082736994914
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2020,
+      "fold_week": 4,
+      "n": 785.0,
+      "next4": {
+        "n": 457.0,
+        "spearman": 0.7036585268495782,
+        "mae": 12.058807505689831,
+        "coverage_80": 0.8074398249452954,
+        "current_ppg_baseline_mae": 13.006404084609775
+      },
+      "next_season": {
+        "n": 518.0,
+        "spearman": 0.6037494737423486,
+        "mae": 51.00560990168128,
+        "coverage_80": 0.8127413127413128,
+        "current_ppg_baseline_mae": 61.5640444015444
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 457.0,
+            "spearman": 0.7135346908447465,
+            "mae": 11.42852059745744,
+            "coverage_80": 0.8140043763676149,
+            "current_ppg_baseline_mae": 13.006404084609775
+          },
+          "next_season": {
+            "n": 518.0,
+            "spearman": 0.6236448508057557,
+            "mae": 48.10899491157678,
+            "coverage_80": 0.806949806949807,
+            "current_ppg_baseline_mae": 61.5640444015444
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 457.0,
+            "spearman": 0.7135346908447465,
+            "mae": 11.42852059745744
+          },
+          "next_season": {
+            "n": 518.0,
+            "spearman": 0.6236448508057557,
+            "mae": 48.10899491157678
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 457.0,
+            "spearman": 0.7124447716834578,
+            "mae": 12.332038133867185
+          },
+          "next_season": {
+            "n": 518.0,
+            "spearman": 0.6083640914616022,
+            "mae": 52.04365382064082
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 457.0,
+            "spearman": 0.7102664512043406,
+            "mae": 12.156848688053183
+          },
+          "next_season": {
+            "n": 518.0,
+            "spearman": 0.6081024948526226,
+            "mae": 51.46875967492599
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2020,
+      "fold_week": 8,
+      "n": 698.0,
+      "next4": {
+        "n": 394.0,
+        "spearman": 0.6928342143670886,
+        "mae": 12.67255391365761,
+        "coverage_80": 0.7715736040609137,
+        "current_ppg_baseline_mae": 13.069280396422528
+      },
+      "next_season": {
+        "n": 471.0,
+        "spearman": 0.6484338865065813,
+        "mae": 49.15414043338661,
+        "coverage_80": 0.8067940552016986,
+        "current_ppg_baseline_mae": 56.115652664038016
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 394.0,
+            "spearman": 0.7140838400539208,
+            "mae": 11.5642322845006,
+            "coverage_80": 0.7791878172588832,
+            "current_ppg_baseline_mae": 13.069280396422528
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.6758585418166281,
+            "mae": 45.9199698321914,
+            "coverage_80": 0.8174097664543525,
+            "current_ppg_baseline_mae": 56.115652664038016
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 394.0,
+            "spearman": 0.7140838400539208,
+            "mae": 11.5642322845006
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.6758585418166281,
+            "mae": 45.9199698321914
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 394.0,
+            "spearman": 0.6923056711217332,
+            "mae": 13.335698620927399
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.6548879673806834,
+            "mae": 50.13272421757575
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 394.0,
+            "spearman": 0.6933115227797466,
+            "mae": 13.040036233811183
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.653826568631513,
+            "mae": 49.54589501088238
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2020,
+      "fold_week": 12,
+      "n": 814.0,
+      "next4": {
+        "n": 463.0,
+        "spearman": 0.7364062769171618,
+        "mae": 12.68935643720368,
+        "coverage_80": 0.7948164146868251,
+        "current_ppg_baseline_mae": 12.814297520094495
+      },
+      "next_season": {
+        "n": 534.0,
+        "spearman": 0.6470211676271582,
+        "mae": 47.50490234264893,
+        "coverage_80": 0.8164794007490637,
+        "current_ppg_baseline_mae": 55.96978254995109
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 463.0,
+            "spearman": 0.7450824995306233,
+            "mae": 12.35280615239879,
+            "coverage_80": 0.7818574514038877,
+            "current_ppg_baseline_mae": 12.814297520094495
+          },
+          "next_season": {
+            "n": 534.0,
+            "spearman": 0.676093198733053,
+            "mae": 44.11400043117978,
+            "coverage_80": 0.8202247191011236,
+            "current_ppg_baseline_mae": 55.96978254995109
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 463.0,
+            "spearman": 0.7450824995306233,
+            "mae": 12.35280615239879
+          },
+          "next_season": {
+            "n": 534.0,
+            "spearman": 0.676093198733053,
+            "mae": 44.11400043117978
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 463.0,
+            "spearman": 0.7352720655592009,
+            "mae": 12.95541380006899
+          },
+          "next_season": {
+            "n": 534.0,
+            "spearman": 0.6556267575920426,
+            "mae": 48.64744197512071
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 463.0,
+            "spearman": 0.7361653530283687,
+            "mae": 12.812646186639645
+          },
+          "next_season": {
+            "n": 534.0,
+            "spearman": 0.653407883552116,
+            "mae": 48.02277666026035
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2021,
+      "fold_week": 4,
+      "n": 787.0,
+      "next4": {
+        "n": 468.0,
+        "spearman": 0.6605191527819576,
+        "mae": 12.909645072677543,
+        "coverage_80": 0.7905982905982906,
+        "current_ppg_baseline_mae": 13.090413105413106
+      },
+      "next_season": {
+        "n": 497.0,
+        "spearman": 0.653682166004588,
+        "mae": 48.477573266703665,
+        "coverage_80": 0.806841046277666,
+        "current_ppg_baseline_mae": 57.41223340040241
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 468.0,
+            "spearman": 0.6617336657492088,
+            "mae": 12.35265474064593,
+            "coverage_80": 0.8012820512820513,
+            "current_ppg_baseline_mae": 13.090413105413106
+          },
+          "next_season": {
+            "n": 497.0,
+            "spearman": 0.6512779932966976,
+            "mae": 45.959405473427914,
+            "coverage_80": 0.7967806841046278,
+            "current_ppg_baseline_mae": 57.41223340040241
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 468.0,
+            "spearman": 0.6617336657492088,
+            "mae": 12.35265474064593
+          },
+          "next_season": {
+            "n": 497.0,
+            "spearman": 0.6512779932966976,
+            "mae": 45.959405473427914
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 468.0,
+            "spearman": 0.6677447388493629,
+            "mae": 13.056011821319418
+          },
+          "next_season": {
+            "n": 497.0,
+            "spearman": 0.6588358014011957,
+            "mae": 49.14474244335187
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 468.0,
+            "spearman": 0.666543022251749,
+            "mae": 12.963331773303961
+          },
+          "next_season": {
+            "n": 497.0,
+            "spearman": 0.657541196927462,
+            "mae": 48.76310597135455
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2021,
+      "fold_week": 8,
+      "n": 748.0,
+      "next4": {
+        "n": 440.0,
+        "spearman": 0.6643193312428531,
+        "mae": 12.8267384411593,
+        "coverage_80": 0.7909090909090909,
+        "current_ppg_baseline_mae": 13.80710238095238
+      },
+      "next_season": {
+        "n": 468.0,
+        "spearman": 0.6866437224207174,
+        "mae": 47.528033090187385,
+        "coverage_80": 0.8269230769230769,
+        "current_ppg_baseline_mae": 56.569406695156694
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 440.0,
+            "spearman": 0.7036724187178466,
+            "mae": 11.29332950697434,
+            "coverage_80": 0.8022727272727272,
+            "current_ppg_baseline_mae": 13.80710238095238
+          },
+          "next_season": {
+            "n": 468.0,
+            "spearman": 0.6940908420558879,
+            "mae": 44.451363170978844,
+            "coverage_80": 0.8098290598290598,
+            "current_ppg_baseline_mae": 56.569406695156694
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 440.0,
+            "spearman": 0.7036724187178466,
+            "mae": 11.29332950697434
+          },
+          "next_season": {
+            "n": 468.0,
+            "spearman": 0.6940908420558879,
+            "mae": 44.451363170978844
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 440.0,
+            "spearman": 0.6742307981552328,
+            "mae": 13.55176833323686
+          },
+          "next_season": {
+            "n": 468.0,
+            "spearman": 0.6958688393803935,
+            "mae": 48.54650212539988
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 440.0,
+            "spearman": 0.6710011438179846,
+            "mae": 13.232965133487617
+          },
+          "next_season": {
+            "n": 468.0,
+            "spearman": 0.6939306041314013,
+            "mae": 47.99786892610005
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2021,
+      "fold_week": 12,
+      "n": 758.0,
+      "next4": {
+        "n": 452.0,
+        "spearman": 0.6991474820536792,
+        "mae": 12.113365987292108,
+        "coverage_80": 0.7986725663716814,
+        "current_ppg_baseline_mae": 12.875183561276483
+      },
+      "next_season": {
+        "n": 474.0,
+        "spearman": 0.7080544876529216,
+        "mae": 46.514642255367434,
+        "coverage_80": 0.8164556962025317,
+        "current_ppg_baseline_mae": 53.91180899714444
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 452.0,
+            "spearman": 0.7258235253354183,
+            "mae": 11.060109773840423,
+            "coverage_80": 0.8030973451327433,
+            "current_ppg_baseline_mae": 12.875183561276483
+          },
+          "next_season": {
+            "n": 474.0,
+            "spearman": 0.7134689640117525,
+            "mae": 43.36257997066802,
+            "coverage_80": 0.8059071729957806,
+            "current_ppg_baseline_mae": 53.91180899714444
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 452.0,
+            "spearman": 0.7258235253354183,
+            "mae": 11.060109773840423
+          },
+          "next_season": {
+            "n": 474.0,
+            "spearman": 0.7134689640117525,
+            "mae": 43.36257997066802
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 452.0,
+            "spearman": 0.7064268855867809,
+            "mae": 12.554581211013874
+          },
+          "next_season": {
+            "n": 474.0,
+            "spearman": 0.7166115713761083,
+            "mae": 46.87421448956421
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 452.0,
+            "spearman": 0.7034820906571274,
+            "mae": 12.344964525807535
+          },
+          "next_season": {
+            "n": 474.0,
+            "spearman": 0.7142120177629708,
+            "mae": 46.69677195483307
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2022,
+      "fold_week": 4,
+      "n": 763.0,
+      "next4": {
+        "n": 450.0,
+        "spearman": 0.7000003875667922,
+        "mae": 12.68213639135051,
+        "coverage_80": 0.7733333333333333,
+        "current_ppg_baseline_mae": 13.97091851851852
+      },
+      "next_season": {
+        "n": 467.0,
+        "spearman": 0.6336163011872598,
+        "mae": 52.86687782686383,
+        "coverage_80": 0.7580299785867237,
+        "current_ppg_baseline_mae": 64.87622412562455
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 450.0,
+            "spearman": 0.69358530984249,
+            "mae": 11.996545851802955,
+            "coverage_80": 0.76,
+            "current_ppg_baseline_mae": 13.97091851851852
+          },
+          "next_season": {
+            "n": 467.0,
+            "spearman": 0.5900366292849375,
+            "mae": 51.346918980620416,
+            "coverage_80": 0.7601713062098501,
+            "current_ppg_baseline_mae": 64.87622412562455
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 450.0,
+            "spearman": 0.69358530984249,
+            "mae": 11.996545851802955
+          },
+          "next_season": {
+            "n": 467.0,
+            "spearman": 0.5900366292849375,
+            "mae": 51.346918980620416
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 450.0,
+            "spearman": 0.7017693448724166,
+            "mae": 12.98141504706799
+          },
+          "next_season": {
+            "n": 467.0,
+            "spearman": 0.6304283563782221,
+            "mae": 54.22235000474007
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 450.0,
+            "spearman": 0.7018798676545157,
+            "mae": 12.83992602238754
+          },
+          "next_season": {
+            "n": 467.0,
+            "spearman": 0.6329418863220116,
+            "mae": 53.58287921220446
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2022,
+      "fold_week": 8,
+      "n": 725.0,
+      "next4": {
+        "n": 424.0,
+        "spearman": 0.7336827423067557,
+        "mae": 11.49458451661169,
+        "coverage_80": 0.8254716981132075,
+        "current_ppg_baseline_mae": 11.895650269541779
+      },
+      "next_season": {
+        "n": 439.0,
+        "spearman": 0.659385373430459,
+        "mae": 51.55194587310042,
+        "coverage_80": 0.7767653758542141,
+        "current_ppg_baseline_mae": 60.25507489966374
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 424.0,
+            "spearman": 0.7429858310671886,
+            "mae": 10.573898282476378,
+            "coverage_80": 0.8349056603773585,
+            "current_ppg_baseline_mae": 11.895650269541779
+          },
+          "next_season": {
+            "n": 439.0,
+            "spearman": 0.6251261263283386,
+            "mae": 50.06407594190872,
+            "coverage_80": 0.7767653758542141,
+            "current_ppg_baseline_mae": 60.25507489966374
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 424.0,
+            "spearman": 0.7429858310671886,
+            "mae": 10.573898282476378
+          },
+          "next_season": {
+            "n": 439.0,
+            "spearman": 0.6251261263283386,
+            "mae": 50.06407594190872
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 424.0,
+            "spearman": 0.7384088292632283,
+            "mae": 11.9463860655132
+          },
+          "next_season": {
+            "n": 439.0,
+            "spearman": 0.6506840279253421,
+            "mae": 52.87732227027463
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 424.0,
+            "spearman": 0.7378727513353966,
+            "mae": 11.703224541680099
+          },
+          "next_season": {
+            "n": 439.0,
+            "spearman": 0.6552861832170355,
+            "mae": 52.15763219904224
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2022,
+      "fold_week": 12,
+      "n": 778.0,
+      "next4": {
+        "n": 446.0,
+        "spearman": 0.7100323164520972,
+        "mae": 12.367254324374956,
+        "coverage_80": 0.8004484304932735,
+        "current_ppg_baseline_mae": 13.193224823507334
+      },
+      "next_season": {
+        "n": 472.0,
+        "spearman": 0.677994128993159,
+        "mae": 50.56715936497779,
+        "coverage_80": 0.777542372881356,
+        "current_ppg_baseline_mae": 61.69579995169614
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 446.0,
+            "spearman": 0.7180353188005897,
+            "mae": 11.523942983102835,
+            "coverage_80": 0.7914798206278026,
+            "current_ppg_baseline_mae": 13.193224823507334
+          },
+          "next_season": {
+            "n": 472.0,
+            "spearman": 0.6544703449573668,
+            "mae": 48.65513662552545,
+            "coverage_80": 0.7690677966101694,
+            "current_ppg_baseline_mae": 61.69579995169614
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 446.0,
+            "spearman": 0.7180353188005897,
+            "mae": 11.523942983102835
+          },
+          "next_season": {
+            "n": 472.0,
+            "spearman": 0.6544703449573668,
+            "mae": 48.65513662552545
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 446.0,
+            "spearman": 0.7216081250724791,
+            "mae": 12.580040618504238
+          },
+          "next_season": {
+            "n": 472.0,
+            "spearman": 0.6700195536924288,
+            "mae": 52.20268171409077
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 446.0,
+            "spearman": 0.7184949387305573,
+            "mae": 12.457060086079755
+          },
+          "next_season": {
+            "n": 472.0,
+            "spearman": 0.6747401530064912,
+            "mae": 51.383129869134095
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2023,
+      "fold_week": 4,
+      "n": 754.0,
+      "next4": {
+        "n": 449.0,
+        "spearman": 0.6590459631704305,
+        "mae": 13.188906398812616,
+        "coverage_80": 0.779510022271715,
+        "current_ppg_baseline_mae": 13.347899034892354
+      },
+      "next_season": {
+        "n": 471.0,
+        "spearman": 0.6288508454497784,
+        "mae": 51.16593465519193,
+        "coverage_80": 0.7707006369426752,
+        "current_ppg_baseline_mae": 61.31568294409059
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 449.0,
+            "spearman": 0.6917777418008054,
+            "mae": 12.154343981151088,
+            "coverage_80": 0.7661469933184856,
+            "current_ppg_baseline_mae": 13.347899034892354
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.6362208493232103,
+            "mae": 49.298635488606244,
+            "coverage_80": 0.7643312101910829,
+            "current_ppg_baseline_mae": 61.31568294409059
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 449.0,
+            "spearman": 0.6917777418008054,
+            "mae": 12.154343981151088
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.6362208493232103,
+            "mae": 49.298635488606244
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 449.0,
+            "spearman": 0.6727625764062976,
+            "mae": 13.640023585465617
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.6410103190354979,
+            "mae": 51.65072195262623
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 449.0,
+            "spearman": 0.6689071493083966,
+            "mae": 13.410589239610143
+          },
+          "next_season": {
+            "n": 471.0,
+            "spearman": 0.637125447516698,
+            "mae": 51.19450701100641
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2023,
+      "fold_week": 8,
+      "n": 762.0,
+      "next4": {
+        "n": 445.0,
+        "spearman": 0.6997769100538537,
+        "mae": 12.275679962022998,
+        "coverage_80": 0.8067415730337079,
+        "current_ppg_baseline_mae": 12.081466880684857
+      },
+      "next_season": {
+        "n": 481.0,
+        "spearman": 0.6538452199120879,
+        "mae": 49.68333062713422,
+        "coverage_80": 0.7920997920997921,
+        "current_ppg_baseline_mae": 56.9227323037323
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 445.0,
+            "spearman": 0.7018961557397567,
+            "mae": 11.40113520140476,
+            "coverage_80": 0.8247191011235955,
+            "current_ppg_baseline_mae": 12.081466880684857
+          },
+          "next_season": {
+            "n": 481.0,
+            "spearman": 0.6643105617756718,
+            "mae": 47.66716438218575,
+            "coverage_80": 0.7754677754677755,
+            "current_ppg_baseline_mae": 56.9227323037323
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 445.0,
+            "spearman": 0.7018961557397567,
+            "mae": 11.40113520140476
+          },
+          "next_season": {
+            "n": 481.0,
+            "spearman": 0.6643105617756718,
+            "mae": 47.66716438218575
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 445.0,
+            "spearman": 0.7053941838761895,
+            "mae": 12.744633920422606
+          },
+          "next_season": {
+            "n": 481.0,
+            "spearman": 0.6650986852380077,
+            "mae": 49.97243049544583
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 445.0,
+            "spearman": 0.7045170150573954,
+            "mae": 12.44815248155099
+          },
+          "next_season": {
+            "n": 481.0,
+            "spearman": 0.6612496925093018,
+            "mae": 49.665640813892786
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2023,
+      "fold_week": 12,
+      "n": 768.0,
+      "next4": {
+        "n": 443.0,
+        "spearman": 0.7034865982838736,
+        "mae": 11.897151579241356,
+        "coverage_80": 0.7968397291196389,
+        "current_ppg_baseline_mae": 12.24722320919612
+      },
+      "next_season": {
+        "n": 484.0,
+        "spearman": 0.6710168647093953,
+        "mae": 48.84731300147696,
+        "coverage_80": 0.7871900826446281,
+        "current_ppg_baseline_mae": 54.780281634228956
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 443.0,
+            "spearman": 0.7044037650683962,
+            "mae": 11.485006005432444,
+            "coverage_80": 0.7968397291196389,
+            "current_ppg_baseline_mae": 12.24722320919612
+          },
+          "next_season": {
+            "n": 484.0,
+            "spearman": 0.6834779925814859,
+            "mae": 46.286477289976744,
+            "coverage_80": 0.7747933884297521,
+            "current_ppg_baseline_mae": 54.780281634228956
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 443.0,
+            "spearman": 0.7044037650683962,
+            "mae": 11.485006005432444
+          },
+          "next_season": {
+            "n": 484.0,
+            "spearman": 0.6834779925814859,
+            "mae": 46.286477289976744
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 443.0,
+            "spearman": 0.7045010001627431,
+            "mae": 12.244197795030063
+          },
+          "next_season": {
+            "n": 484.0,
+            "spearman": 0.680197809653673,
+            "mae": 49.44935814442065
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 443.0,
+            "spearman": 0.7050586726359004,
+            "mae": 12.050009759044897
+          },
+          "next_season": {
+            "n": 484.0,
+            "spearman": 0.6779064768130808,
+            "mae": 49.01038376959496
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2024,
+      "fold_week": 4,
+      "n": 755.0,
+      "next4": {
+        "n": 454.0,
+        "spearman": 0.672553504139562,
+        "mae": 12.605195339575344,
+        "coverage_80": 0.788546255506608,
+        "current_ppg_baseline_mae": 13.161424375917768
+      },
+      "next_season": {
+        "n": 492.0,
+        "spearman": 0.6605578964756191,
+        "mae": 47.64700686406938,
+        "coverage_80": 0.782520325203252,
+        "current_ppg_baseline_mae": 55.207367886178865
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 454.0,
+            "spearman": 0.6756821487491059,
+            "mae": 12.128555870531514,
+            "coverage_80": 0.7841409691629956,
+            "current_ppg_baseline_mae": 13.161424375917768
+          },
+          "next_season": {
+            "n": 492.0,
+            "spearman": 0.6500679223437136,
+            "mae": 45.948102325624355,
+            "coverage_80": 0.7987804878048781,
+            "current_ppg_baseline_mae": 55.207367886178865
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 454.0,
+            "spearman": 0.6756821487491059,
+            "mae": 12.128555870531514
+          },
+          "next_season": {
+            "n": 492.0,
+            "spearman": 0.6500679223437136,
+            "mae": 45.948102325624355
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 454.0,
+            "spearman": 0.6761364156728342,
+            "mae": 13.176545374410171
+          },
+          "next_season": {
+            "n": 492.0,
+            "spearman": 0.6612720613578182,
+            "mae": 48.81276077746807
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 454.0,
+            "spearman": 0.6769358123431695,
+            "mae": 12.860909818312473
+          },
+          "next_season": {
+            "n": 492.0,
+            "spearman": 0.663737550211351,
+            "mae": 48.15221124014368
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2024,
+      "fold_week": 8,
+      "n": 768.0,
+      "next4": {
+        "n": 438.0,
+        "spearman": 0.7017942775840311,
+        "mae": 12.593594626963151,
+        "coverage_80": 0.7648401826484018,
+        "current_ppg_baseline_mae": 12.240459230267447
+      },
+      "next_season": {
+        "n": 494.0,
+        "spearman": 0.6954787735572934,
+        "mae": 45.97952078655335,
+        "coverage_80": 0.8016194331983806,
+        "current_ppg_baseline_mae": 51.81781463273569
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 438.0,
+            "spearman": 0.7263297122676284,
+            "mae": 11.676728861510474,
+            "coverage_80": 0.7876712328767124,
+            "current_ppg_baseline_mae": 12.240459230267447
+          },
+          "next_season": {
+            "n": 494.0,
+            "spearman": 0.6979720157450304,
+            "mae": 43.452005171759,
+            "coverage_80": 0.8157894736842105,
+            "current_ppg_baseline_mae": 51.81781463273569
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 438.0,
+            "spearman": 0.7263297122676284,
+            "mae": 11.676728861510474
+          },
+          "next_season": {
+            "n": 494.0,
+            "spearman": 0.6979720157450304,
+            "mae": 43.452005171759
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 438.0,
+            "spearman": 0.7133305925100754,
+            "mae": 12.844155499283081
+          },
+          "next_season": {
+            "n": 494.0,
+            "spearman": 0.6984309097207004,
+            "mae": 47.2100133893627
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 438.0,
+            "spearman": 0.7098947055277663,
+            "mae": 12.691846967314158
+          },
+          "next_season": {
+            "n": 494.0,
+            "spearman": 0.6992141671066514,
+            "mae": 46.55417635860872
+          }
+        }
+      }
+    },
+    {
+      "fold_type": "nfl_rolling",
+      "fold_season": 2024,
+      "fold_week": 12,
+      "n": 617.0,
+      "next4": {
+        "n": 371.0,
+        "spearman": 0.7338289035364424,
+        "mae": 12.013214248665733,
+        "coverage_80": 0.784366576819407,
+        "current_ppg_baseline_mae": 11.005146933330222
+      },
+      "next_season": {
+        "n": 401.0,
+        "spearman": 0.7035597167926335,
+        "mae": 45.37899818266457,
+        "coverage_80": 0.8029925187032418,
+        "current_ppg_baseline_mae": 49.23163106303505
+      },
+      "comparisons": {
+        "replacement_prior": {
+          "next4": {
+            "n": 371.0,
+            "spearman": 0.7490612152462855,
+            "mae": 11.571033926998213,
+            "coverage_80": 0.7789757412398922,
+            "current_ppg_baseline_mae": 11.005146933330222
+          },
+          "next_season": {
+            "n": 401.0,
+            "spearman": 0.7067582703830815,
+            "mae": 42.13808495093427,
+            "coverage_80": 0.8204488778054863,
+            "current_ppg_baseline_mae": 49.23163106303505
+          }
+        }
+      },
+      "prior_strength_ablation": {
+        "0.0": {
+          "next4": {
+            "n": 371.0,
+            "spearman": 0.7490612152462855,
+            "mae": 11.571033926998213
+          },
+          "next_season": {
+            "n": 401.0,
+            "spearman": 0.7067582703830815,
+            "mae": 42.13808495093427
+          }
+        },
+        "0.25": {
+          "next4": {
+            "n": 371.0,
+            "spearman": 0.741354327011969,
+            "mae": 11.984870076457971
+          },
+          "next_season": {
+            "n": 401.0,
+            "spearman": 0.7107023733037324,
+            "mae": 46.44755053475426
+          }
+        },
+        "0.5": {
+          "next4": {
+            "n": 371.0,
+            "spearman": 0.7393945028861749,
+            "mae": 11.95496115539296
+          },
+          "next_season": {
+            "n": 401.0,
+            "spearman": 0.7087596556114399,
+            "mae": 45.927689375684004
+          }
+        }
+      }
+    }
+  ],
+  "counts": {
+    "college_game_rows": 243911,
+    "college_players": 21045,
+    "prediction_rows": 20971,
+    "college_folds": 6,
+    "nfl_folds": 18
+  },
+  "aggregate": {
+    "college_entry": {
+      "n": 7682.0,
+      "brier": 0.13724706587767269,
+      "auc": 0.9060669904611883
+    },
+    "college_production": {
+      "y1": {
+        "n": 695.0,
+        "spearman": 0.3689526794089865,
+        "mae": 43.79901132362094,
+        "coverage_80": 0.8028776978417266,
+        "raw_coverage_80": 0.8014388489208633,
+        "position_mean_baseline_mae": 49.522743570257255
+      },
+      "y2": {
+        "n": 658.0,
+        "spearman": 0.33594276138878126,
+        "mae": 54.72350622381299,
+        "coverage_80": 0.7750759878419453,
+        "raw_coverage_80": 0.7613981762917933,
+        "position_mean_baseline_mae": 63.03351097106044
+      },
+      "y3": {
+        "n": 495.0,
+        "spearman": 0.27168545719034976,
+        "mae": 58.75722507423418,
+        "coverage_80": 0.7818181818181819,
+        "raw_coverage_80": 0.7575757575757576,
+        "position_mean_baseline_mae": 65.75984036238262
+      }
+    },
+    "nfl_rolling": {
+      "next4": {
+        "n": 7777.0,
+        "spearman": 0.6976624202343625,
+        "mae": 12.483400663223017,
+        "coverage_80": 0.7758775877587759,
+        "raw_coverage_80": 0.5432686125755433,
+        "current_ppg_baseline_mae": 13.026960664526564
+      },
+      "next_season": {
+        "n": 8461.0,
+        "spearman": 0.657434886416962,
+        "mae": 49.37792357615217,
+        "coverage_80": 0.7833589410235197,
+        "raw_coverage_80": 0.5240515305519442,
+        "current_ppg_baseline_mae": 58.00496161524066
+      }
+    },
+    "nfl_rolling_comparison": {
+      "replacement_prior": {
+        "next4": {
+          "n": 7777.0,
+          "spearman": 0.7100105948520619,
+          "mae": 11.753623800174523,
+          "coverage_80": 0.7772920149157773,
+          "raw_coverage_80": 0.5585701427285585,
+          "current_ppg_baseline_mae": 13.026960664526564
+        },
+        "next_season": {
+          "n": 8461.0,
+          "spearman": 0.6593770437228835,
+          "mae": 46.90810681121252,
+          "coverage_80": 0.781231532915731,
+          "raw_coverage_80": 0.5245242879092306,
+          "current_ppg_baseline_mae": 58.00496161524066
+        }
+      }
+    },
+    "nfl_prior_strength_ablation": {
+      "0.0": {
+        "next4": {
+          "n": 7777.0,
+          "mae": 11.753623800174523,
+          "mean_fold_spearman": 0.7105388561198609
+        },
+        "next_season": {
+          "n": 8461.0,
+          "mae": 46.90810681121252,
+          "mean_fold_spearman": 0.6590609536583006
+        }
+      },
+      "0.25": {
+        "next4": {
+          "n": 7777.0,
+          "mae": 12.84076096712405,
+          "mean_fold_spearman": 0.7040534526090472
+        },
+        "next_season": {
+          "n": 8461.0,
+          "mae": 50.30680390883071,
+          "mean_fold_spearman": 0.6606278192237591
+        }
+      },
+      "0.5": {
+        "next4": {
+          "n": 7777.0,
+          "mae": 12.650244221968478,
+          "mean_fold_spearman": 0.7029621913188628
+        },
+        "next_season": {
+          "n": 8461.0,
+          "mae": 49.77278583794431,
+          "mean_fold_spearman": 0.6604457207349613
+        }
+      }
+    }
+  },
+  "leakage_controls": [
+    "College translation and entry models refit using only earlier college cohorts per fold.",
+    "College entry labels use a fixed two-season horizon and only mature prior cohorts train the entry model.",
+    "NFL college-to-NFL translations refit using only cohorts completed before each NFL season.",
+    "NFL rolling snapshots use only weekly games through the checkpoint.",
+    "Uncertainty multipliers are learned from earlier folds before being applied to the current fold.",
+    "Future season totals are evaluation targets only."
+  ],
+  "predictions": "/Users/colinhanley/DynastyModel/data/fantasy_model_unified_experiment/unified_bayesian_backtest_predictions.parquet"
+}

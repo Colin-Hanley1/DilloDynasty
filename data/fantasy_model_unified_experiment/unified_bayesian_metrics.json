@@ -1,0 +1,95 @@
+{
+  "model_version": "unified_bayesian_college_to_nfl_experiment_v1",
+  "as_of_nfl_season": 2026,
+  "as_of_nfl_week": 13,
+  "as_of_college_season": 2026,
+  "college_game_rows": 243911,
+  "college_players": 21045,
+  "historical_translation_rows": 1217,
+  "translation_validation": {
+    "QB": {
+      "n": 127.0,
+      "spearman_college_to_rookie_ppg": 0.2567909986771077,
+      "rmse_rookie_ppg": 6.212118389165243,
+      "mean_rookie_ppg": 8.012390994086454
+    },
+    "RB": {
+      "n": 338.0,
+      "spearman_college_to_rookie_ppg": 0.4134538734942129,
+      "rmse_rookie_ppg": 4.781395712284452,
+      "mean_rookie_ppg": 5.13482451294886
+    },
+    "WR": {
+      "n": 525.0,
+      "spearman_college_to_rookie_ppg": 0.36079085283266643,
+      "rmse_rookie_ppg": 3.9830969008354615,
+      "mean_rookie_ppg": 4.129005501815334
+    },
+    "TE": {
+      "n": 227.0,
+      "spearman_college_to_rookie_ppg": 0.39123960590039786,
+      "rmse_rookie_ppg": 2.6531255770417137,
+      "mean_rookie_ppg": 3.1885721383939836
+    }
+  },
+  "board_rows": 5057,
+  "board_rows_by_stage": {
+    "college_only": 4354,
+    "nfl_active": 703
+  },
+  "college_scales": {
+    "QB": 12.0,
+    "RB": 6.7414705962243655,
+    "WR": 6.145492227979274,
+    "TE": 4.0
+  },
+  "nfl_scales": {
+    "QB": 10.987796954314721,
+    "RB": 7.930048624950178,
+    "WR": 7.755138461538459,
+    "TE": 5.334222222222222
+  },
+  "translation": {
+    "QB": {
+      "intercept": 3.212819578196066,
+      "slope": 0.346995718355689,
+      "noise": 7.359410415566963,
+      "n": 127.0
+    },
+    "RB": {
+      "intercept": -1.3088960247542012,
+      "slope": 0.3949324289544381,
+      "noise": 4.0,
+      "n": 338.0
+    },
+    "WR": {
+      "intercept": -0.7148684891320753,
+      "slope": 0.350623953453599,
+      "noise": 4.0,
+      "n": 525.0
+    },
+    "TE": {
+      "intercept": -0.3015434417516736,
+      "slope": 0.5143480233251553,
+      "noise": 4.0,
+      "n": 227.0
+    }
+  },
+  "posterior": {
+    "likelihood": "Normal game-level PPR with recency half-life",
+    "recency_halflife_games": 8.0,
+    "college_prior_games": {
+      "QB": 4.0,
+      "RB": 4.0,
+      "WR": 4.0,
+      "TE": 5.0
+    },
+    "availability_prior": {
+      "alpha": 2.0,
+      "beta": 2.0
+    },
+    "availability_weight": 0.25
+  },
+  "board": "data/fantasy_model_unified_experiment/unified_bayesian_board.csv",
+  "predictions": "data/fantasy_model_unified_experiment/unified_bayesian_predictions.parquet"
+}

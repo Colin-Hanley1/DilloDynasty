@@ -1,0 +1,413 @@
+{
+  "dataset": "player_2026",
+  "season": 2026,
+  "source_manifest": {
+    "pbp": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_pbp/play_by_play_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/pbp.parquet",
+      "size_bytes": 61195624,
+      "sha256": "8c5fc965e3edf3971287abf23345025371c87c769b9410cb838fb8a59cc98c6f"
+    },
+    "participants": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_play_participants/play_participants_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/participants.parquet",
+      "size_bytes": 4425595,
+      "sha256": "2ecfecd3ba77e10705c54fd58c2c664e2cd6e2eb0235cf12e96315fbbc55bb50"
+    },
+    "rosters": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_rosters/cfb_rosters_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/rosters.parquet",
+      "size_bytes": 2948714,
+      "sha256": "0018163e97315dc39062ff5cbeaafc1bd25d8b33e86f9ca63be35d815b0b30c3"
+    },
+    "schedules": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_schedules/cfb_schedules_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/schedules.parquet",
+      "size_bytes": 97477,
+      "sha256": "9737959eadced7f3bcf75943dc368e3d2a2ed2e76e112f9c38976235c1a96e59"
+    },
+    "player_box": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_player_box/player_box_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/player_box.parquet",
+      "size_bytes": 808594,
+      "sha256": "963a3aec0c5a011879591a069150ca34041c7e9fe07fb7c064524f7e9d45b9f4"
+    },
+    "adv_passing": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_adv_passing/adv_passing_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/adv_passing.parquet",
+      "size_bytes": 256540,
+      "sha256": "0c143ac4170a5516e8690db3a3a4c7342624b0a25a1f0709163baf3155826f74"
+    },
+    "adv_rushing": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_adv_rushing/adv_rushing_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/adv_rushing.parquet",
+      "size_bytes": 186021,
+      "sha256": "2d796d2178fc57cb1ee22022bffe446fe716bf87799487c90e204eaf0bbddac7"
+    },
+    "adv_receiving": {
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/espn_cfb_adv_receiving/adv_receiving_2026.parquet",
+      "path": "/Users/colinhanley/DynastyModel/data/source/espn_cfb_2026/adv_receiving.parquet",
+      "size_bytes": 384436,
+      "sha256": "055c6d108ee861c88ec5595c633a3495b8fb39f46e0a9392cb4c3b3ceb1c0c16"
+    }
+  },
+  "created_at": "2026-12-04T05:35:27.453423+00:00",
+  "player_game_rows": 28368,
+  "model_eligible_player_game_rows": 27951,
+  "player_season_rows": 4354,
+  "player_game_output": "/Users/colinhanley/DynastyModel/data/player_2026/player_game_raw.parquet",
+  "player_season_raw_output": "/Users/colinhanley/DynastyModel/data/player_2026/player_season_raw.parquet",
+  "player_season_adjusted_output": "/Users/colinhanley/DynastyModel/data/player_2026/player_season_adjusted.parquet",
+  "fpi_path": "data/team_fpi_end_of_year.parquet",
+  "identity_missing_rows": 182,
+  "identity_ambiguous_rows": 15,
+  "position_unknown_rows": 417,
+  "opponent_fpi_missing_rows": 2786,
+  "position_counts": {
+    "WR": 10068,
+    "RB": 9069,
+    "QB": 5350,
+    "TE": 3464,
+    "UNKNOWN": 417
+  },
+  "adjustment_parameters": {
+    "pass_yards": {
+      "numerator": "pass_yards",
+      "denominator": "pass_attempts",
+      "roles": {
+        "QB": {
+          "beta": -0.030055051432339185,
+          "opponent_def_mean": 53.730575827280056,
+          "n_rows": 2542
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "pass_epa": {
+      "numerator": "pass_epa_total",
+      "denominator": "pass_attempts",
+      "roles": {
+        "QB": {
+          "beta": -0.004988681665097195,
+          "opponent_def_mean": 53.730575827280056,
+          "n_rows": 2542
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "completions": {
+      "numerator": "completions",
+      "denominator": "pass_attempts",
+      "roles": {
+        "QB": {
+          "beta": -0.0009066157400601285,
+          "opponent_def_mean": 53.730575827280056,
+          "n_rows": 2542
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "pass_touchdowns": {
+      "numerator": "pass_touchdowns",
+      "denominator": "pass_attempts",
+      "roles": {
+        "QB": {
+          "beta": -0.0005169139278257576,
+          "opponent_def_mean": 53.730575827280056,
+          "n_rows": 2542
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "interceptions": {
+      "numerator": "interceptions",
+      "denominator": "pass_attempts",
+      "roles": {
+        "QB": {
+          "beta": 0.0001524774191486727,
+          "opponent_def_mean": 53.730575827280056,
+          "n_rows": 2542
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "sacks": {
+      "numerator": "sacks",
+      "denominator": "dropbacks",
+      "roles": {
+        "QB": {
+          "beta": 0.0004572022162763483,
+          "opponent_def_mean": 53.89152358214589,
+          "n_rows": 2566
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "rush_yards": {
+      "numerator": "rush_yards",
+      "denominator": "rush_attempts",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": -0.03474895258315776,
+          "opponent_def_mean": 52.3732746491076,
+          "n_rows": 8792
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "rush_epa": {
+      "numerator": "rush_epa_total",
+      "denominator": "rush_attempts",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": -0.0033536557774081596,
+          "opponent_def_mean": 52.3732746491076,
+          "n_rows": 8792
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "rush_touchdowns": {
+      "numerator": "rush_touchdowns",
+      "denominator": "rush_attempts",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": -0.0005634057492734488,
+          "opponent_def_mean": 52.3732746491076,
+          "n_rows": 8792
+        },
+        "RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RECEIVING": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        }
+      }
+    },
+    "receiving_yards": {
+      "numerator": "receiving_yards",
+      "denominator": "targets",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": -0.029494910719154003,
+          "opponent_def_mean": 53.58751423483143,
+          "n_rows": 11106
+        },
+        "RB_RECEIVING": {
+          "beta": -0.025471006579829116,
+          "opponent_def_mean": 53.82090278385075,
+          "n_rows": 3118
+        }
+      }
+    },
+    "receiving_epa": {
+      "numerator": "receiving_epa_total",
+      "denominator": "targets",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": -0.0034053680779639684,
+          "opponent_def_mean": 53.58751423483143,
+          "n_rows": 11106
+        },
+        "RB_RECEIVING": {
+          "beta": -0.0025380280696304927,
+          "opponent_def_mean": 53.82090278385075,
+          "n_rows": 3118
+        }
+      }
+    },
+    "receptions": {
+      "numerator": "receptions",
+      "denominator": "targets",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": -0.0008552172170165753,
+          "opponent_def_mean": 53.58751423483143,
+          "n_rows": 11106
+        },
+        "RB_RECEIVING": {
+          "beta": -0.0001676576392389974,
+          "opponent_def_mean": 53.82090278385075,
+          "n_rows": 3118
+        }
+      }
+    },
+    "receiving_touchdowns": {
+      "numerator": "receiving_touchdowns",
+      "denominator": "targets",
+      "roles": {
+        "QB": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RB_RUSH": {
+          "beta": 0.0,
+          "opponent_def_mean": NaN,
+          "n_rows": 0
+        },
+        "RECEIVING": {
+          "beta": -0.0005327294749741333,
+          "opponent_def_mean": 53.58751423483143,
+          "n_rows": 11106
+        },
+        "RB_RECEIVING": {
+          "beta": -0.00047518840294030843,
+          "opponent_def_mean": 53.82090278385075,
+          "n_rows": 3118
+        }
+      }
+    }
+  }
+}

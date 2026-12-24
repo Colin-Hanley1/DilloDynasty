@@ -1,0 +1,194 @@
+{
+  "dataset": "high_school_recruiting",
+  "source": "SportsDataverse cfb_recruits release",
+  "coverage_requested": {
+    "start_year": 2002,
+    "end_year": 2026
+  },
+  "retrieved_at": "2026-12-21T22:51:35.464526+00:00",
+  "records": [
+    {
+      "year": 2002,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2002.parquet",
+      "status": "loaded",
+      "rows": 2058,
+      "sha256": "a84beafbac1edb802a80791e91017c69bdbc0b5148073b478876ebb6ff6223c0"
+    },
+    {
+      "year": 2003,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2003.parquet",
+      "status": "loaded",
+      "rows": 2419,
+      "sha256": "73ec26d65b9d24aa163c33467e824268f04c6c9473d1abc818c1909eab390b45"
+    },
+    {
+      "year": 2004,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2004.parquet",
+      "status": "loaded",
+      "rows": 2491,
+      "sha256": "42d9c6e9bed69f07650441b0a188c664642cfaed7d94408ff85488a6c723f566"
+    },
+    {
+      "year": 2005,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2005.parquet",
+      "status": "loaded",
+      "rows": 2512,
+      "sha256": "34b9ea0292121deead4a596bbe03aeefc99ae37e9ee53f71649f1b2bf11df483"
+    },
+    {
+      "year": 2006,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2006.parquet",
+      "status": "loaded",
+      "rows": 2586,
+      "sha256": "1fe10d7276b6060449e471bea982116194503c9b45077bb5fbe8ef679c513a82"
+    },
+    {
+      "year": 2007,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2007.parquet",
+      "status": "loaded",
+      "rows": 2611,
+      "sha256": "ee307d7270ef433b914fef82fd3faced15965902f59583dca18f157143a6d65e"
+    },
+    {
+      "year": 2008,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2008.parquet",
+      "status": "loaded",
+      "rows": 2657,
+      "sha256": "6c3b6d082d01c201b395a3afdafd406f9cd1c64e206f916dbad123e2a5b76569"
+    },
+    {
+      "year": 2009,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2009.parquet",
+      "status": "loaded",
+      "rows": 2778,
+      "sha256": "0f84bc74a3e1b906a7921a9cb72809558cde4623fdf618cf1be3083934d58261"
+    },
+    {
+      "year": 2010,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2010.parquet",
+      "status": "loaded",
+      "rows": 2952,
+      "sha256": "7ca1ad5123a9f754f60ee4df83317e7a8828a8b0bdac2b828aaf776308aa0d54"
+    },
+    {
+      "year": 2011,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2011.parquet",
+      "status": "loaded",
+      "rows": 2861,
+      "sha256": "65dbcbf9e77782d049f83035221446debc5570569ad10505c4718307bd8536bf"
+    },
+    {
+      "year": 2012,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2012.parquet",
+      "status": "loaded",
+      "rows": 3043,
+      "sha256": "4d778d66d45be488b424f0541dfdaed3773121484888482fff1103ff0c9843d2"
+    },
+    {
+      "year": 2013,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2013.parquet",
+      "status": "loaded",
+      "rows": 3414,
+      "sha256": "5ae7a09fffc79e30273dc5346443c331f14e68b4eb235757a22742ab7aaa6001"
+    },
+    {
+      "year": 2014,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2014.parquet",
+      "status": "loaded",
+      "rows": 3898,
+      "sha256": "36011f523d5731ea929c63c3cacf328cf71b227e6a3088290fb42620ee0e63bb"
+    },
+    {
+      "year": 2015,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2015.parquet",
+      "status": "loaded",
+      "rows": 3862,
+      "sha256": "e7b7354ac073512e78474b9caf416ba667278caa7f9923d0641587a486ccf816"
+    },
+    {
+      "year": 2016,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2016.parquet",
+      "status": "loaded",
+      "rows": 4316,
+      "sha256": "738a141d64bc5755cef9442bef2b4ccb51abeee7932df593e6ee74c8bb543719"
+    },
+    {
+      "year": 2017,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2017.parquet",
+      "status": "loaded",
+      "rows": 4311,
+      "sha256": "cbd7f31d6f2503b76d21c3d4efa9062f04272a750f8ffbd220772bfcc50fe16c"
+    },
+    {
+      "year": 2018,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2018.parquet",
+      "status": "loaded",
+      "rows": 3932,
+      "sha256": "bc7b7023f6e54de6b97be4e1106a6d3d623f09020b69990669b8a9fbf13a4544"
+    },
+    {
+      "year": 2019,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2019.parquet",
+      "status": "loaded",
+      "rows": 4085,
+      "sha256": "90287318246d072bcebf3fc7be82c47cfc5a281cd8d818c86b51245ebe1c9be3"
+    },
+    {
+      "year": 2020,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2020.parquet",
+      "status": "loaded",
+      "rows": 4041,
+      "sha256": "2cfef7a624dd4b330dc9c4136e9f7ba3d84f68679d91418534b9eb1de8757ea1"
+    },
+    {
+      "year": 2021,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2021.parquet",
+      "status": "loaded",
+      "rows": 3782,
+      "sha256": "c84bbe17317bae3187d8678c4729f2f716eafc25549495201638c148e305ab3d"
+    },
+    {
+      "year": 2022,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2022.parquet",
+      "status": "loaded",
+      "rows": 3487,
+      "sha256": "f92b442bd535cd909e8491cb88cd7943d168f8e763c39436a86fa4f7924bdea1"
+    },
+    {
+      "year": 2023,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2023.parquet",
+      "status": "loaded",
+      "rows": 3910,
+      "sha256": "e5d27c283a39098d94eebb6645163d80eb81a36f9475cbca335486d726b82efb"
+    },
+    {
+      "year": 2024,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2024.parquet",
+      "status": "loaded",
+      "rows": 4012,
+      "sha256": "070f97d29b43dbddd13a1226b2f1262236fb52effa3f13aff73447a506eb8767"
+    },
+    {
+      "year": 2025,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2025.parquet",
+      "status": "loaded",
+      "rows": 4171,
+      "sha256": "f86ba4bd5db5da4c0fa37ae05c1f907f32b96b7a428d433d4fdae9d8cb32c8c3"
+    },
+    {
+      "year": 2026,
+      "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/cfb_recruits/cfb_recruits_2026.parquet",
+      "status": "loaded",
+      "rows": 4453,
+      "sha256": "3c6b699a78eab527abb0bb559f2de1117f099bbd151efbcbcdbdcf5129b608e0"
+    }
+  ],
+  "raw_rows": 84642,
+  "linked_rows": 13192,
+  "match_methods": {
+    "exact_name": 12924,
+    "name_nearest_class": 267,
+    "direct_recruit_id": 1
+  },
+  "recruiting_file": "/Users/colinhanley/DynastyModel/data/recruiting/recruiting.csv"
+}

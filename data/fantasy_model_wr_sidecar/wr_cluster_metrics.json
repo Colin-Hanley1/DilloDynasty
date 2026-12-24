@@ -1,0 +1,103 @@
+{
+  "model_version": "wr_playstyle_gmm_sidecar_v2",
+  "position": "WR",
+  "score_season": 2026,
+  "profile_features": [
+    "height_in",
+    "weight_lbs",
+    "age_at_snapshot",
+    "current_games",
+    "current_targets_per_game",
+    "current_receptions_per_game",
+    "current_receiving_yards_per_game",
+    "current_yards_per_reception",
+    "current_yards_per_target",
+    "current_receiving_epa_per_play",
+    "current_catch_rate",
+    "current_explosive_rate",
+    "current_explosive_denominator",
+    "current_target_share",
+    "current_receiving_yard_share",
+    "current_team_opportunity_share",
+    "current_opportunity_per_game",
+    "team_pass_rate"
+  ],
+  "cluster_count": 2,
+  "selected_cluster_count": 2,
+  "selected_silhouette_score": 0.16511307995159774,
+  "silhouette_sweep": [
+    {
+      "cluster_count": 2,
+      "silhouette_score": 0.16511307995159774,
+      "min_cluster_n": 331,
+      "valid": true
+    },
+    {
+      "cluster_count": 3,
+      "silhouette_score": 0.09432441975001699,
+      "min_cluster_n": 202,
+      "valid": true
+    },
+    {
+      "cluster_count": 4,
+      "silhouette_score": 0.062200265461369586,
+      "min_cluster_n": 128,
+      "valid": true
+    },
+    {
+      "cluster_count": 5,
+      "silhouette_score": 0.04669915427058271,
+      "min_cluster_n": 122,
+      "valid": true
+    },
+    {
+      "cluster_count": 6,
+      "silhouette_score": 0.05611254605721446,
+      "min_cluster_n": 72,
+      "valid": true
+    },
+    {
+      "cluster_count": 7,
+      "silhouette_score": 0.037755825665373895,
+      "min_cluster_n": 32,
+      "valid": true
+    },
+    {
+      "cluster_count": 8,
+      "silhouette_score": 0.042531776146702976,
+      "min_cluster_n": 35,
+      "valid": true
+    }
+  ],
+  "historical_training_rows": 809,
+  "current_rows": 1828,
+  "current_eligible_rows": 552,
+  "current_small_sample_rows": 1276,
+  "global_outcome_n": 809,
+  "global_entry_rate": 0.5611866501854141,
+  "global_useful_rate": 0.09147095179233622,
+  "global_expected_3yr_ppr": 82.8178739184178,
+  "global_expected_3yr_ppg": 2.6864015255905564,
+  "minimum_profile_targets": 20.0,
+  "minimum_profile_games": 4.0,
+  "useful_ppg_threshold": 9.0,
+  "validation": {
+    "splits": 8,
+    "rows": 652,
+    "mean_entry_brier": 0.2395778383454682,
+    "mean_entry_auc": 0.6245259908950167,
+    "mean_entry_brier_top_profile": 0.23982319609225358,
+    "mean_entry_auc_top_profile": 0.5968701479234645,
+    "mean_useful_brier": 0.0839328164111204,
+    "mean_useful_auc": 0.6955745039869395,
+    "mean_useful_brier_top_profile": 0.08382912171049023,
+    "mean_useful_auc_top_profile": 0.682029510740348,
+    "mean_useful_average_precision": 0.22236047113416968,
+    "mean_cluster_useful_spread": 0.13730929680702542
+  },
+  "outcome_definition": {
+    "entry_3yr": "any NFL games within three seasons",
+    "useful_3yr": "three-year NFL fantasy PPG >= 9.0 for WR",
+    "projection": "posterior-weighted blend of GMM profile empirical rates/means shrunk toward the global WR prior; top profile and full membership probabilities are retained"
+  }
+}

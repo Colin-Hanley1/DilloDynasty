@@ -1,0 +1,25 @@
+athlete_name,position,team,market_rank,market_value,market_id,market_as_of,market_format
+J. Allen Josh Allen BUF QB,QB,BUF,1,,,2026-12-10T23:10:04+00:00,PPR superflex
+D. Maye Drake Maye NE QB,QB,NE,2,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. Smith-Njigba Jaxon Smith-Njigba SEA WR,WR,SEA,3,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. Burrow Joe Burrow CIN QB,QB,CIN,4,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. Gibbs Jahmyr Gibbs DET RB,RB,DET,5,,,2026-12-10T23:10:04+00:00,PPR superflex
+B. Robinson Bijan Robinson ATL RB,RB,ATL,6,,,2026-12-10T23:10:04+00:00,PPR superflex
+C. Williams Caleb Williams CHI QB,QB,CHI,7,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. Chase Ja'Marr Chase CIN WR,WR,CIN,8,,,2026-12-10T23:10:04+00:00,PPR superflex
+T. Lawrence Trevor Lawrence JAC QB,QB,JAC,9,,,2026-12-10T23:10:04+00:00,PPR superflex
+A. St. Brown Amon-Ra St. Brown DET WR,WR,DET,10,,,2026-12-10T23:10:04+00:00,PPR superflex
+B. Purdy Brock Purdy SF QB,QB,SF,11,,,2026-12-10T23:10:04+00:00,PPR superflex
+M. Nabers Malik Nabers NYG WR,WR,NYG,12,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. AllenJosh Allen,QB,BUF,,,,2026-12-10T23:10:04+00:00,PPR superflex
+D. MayeDrake Maye,QB,NE,,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. Smith-NjigbaJaxon Smith-Njigba,WR,SEA,,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. BurrowJoe Burrow,QB,CIN,,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. GibbsJahmyr Gibbs,RB,DET,,,,2026-12-10T23:10:04+00:00,PPR superflex
+B. RobinsonBijan Robinson,RB,ATL,,,,2026-12-10T23:10:04+00:00,PPR superflex
+C. WilliamsCaleb Williams,QB,CHI,,,,2026-12-10T23:10:04+00:00,PPR superflex
+J. ChaseJa'Marr Chase,WR,CIN,,,,2026-12-10T23:10:04+00:00,PPR superflex
+T. LawrenceTrevor Lawrence,QB,JAC,,,,2026-12-10T23:10:04+00:00,PPR superflex
+A. St. BrownAmon-Ra St. Brown,WR,DET,,,,2026-12-10T23:10:04+00:00,PPR superflex
+B. PurdyBrock Purdy,QB,SF,,,,2026-12-10T23:10:04+00:00,PPR superflex
+M. NabersMalik Nabers,WR,NYG,,,,2026-12-10T23:10:04+00:00,PPR superflex
