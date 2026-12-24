@@ -29,6 +29,7 @@ MODEL_DIRS = {
 ACTIVE_MODEL_DIR = ROOT / "data" / "fantasy_model_active"
 ROLLING_MODEL_DIR = ROOT / "data" / "fantasy_model_rolling"
 WR_SIDECAR_DIR = ROOT / "data" / "fantasy_model_wr_sidecar"
+RB_SIDECAR_DIR = ROOT / "data" / "fantasy_model_rb_sidecar"
 ESPN_ROSTER_GLOB = ROOT / "data" / "source"
 DRAFTABILITY_SAMPLE_GAMES = 4.0
 DRAFTABLE_SCORE_THRESHOLD = 0.55
@@ -302,6 +303,23 @@ class ModelStore:
             "summary": wr_sidecar_summary,
             "metrics": wr_sidecar_metrics,
             "available": not wr_sidecar_predictions.empty and not wr_sidecar_summary.empty,
+        }
+        rb_sidecar_metrics = _read_json(RB_SIDECAR_DIR / "rb_cluster_metrics.json")
+        rb_sidecar_predictions = self._load_table(RB_SIDECAR_DIR / "rb_cluster_current_predictions.parquet")
+        rb_sidecar_profiles = self._load_table(RB_SIDECAR_DIR / "rb_cluster_profiles.parquet")
+        rb_sidecar_summary = self._load_table(RB_SIDECAR_DIR / "rb_cluster_summary.csv")
+        for frame in (rb_sidecar_predictions, rb_sidecar_profiles, rb_sidecar_summary):
+            if not frame.empty and "player_id" in frame.columns:
+                frame["player_id_key"] = frame["player_id"].map(_key)
+                if not self.headshots.empty:
+                    frame["headshot_url"] = frame["player_id_key"].map(headshot_map["headshot_url"])
+                    frame["headshot_alt"] = frame["player_id_key"].map(headshot_map["headshot_alt"])
+        self.rb_sidecar = {
+            "predictions": rb_sidecar_predictions,
+            "profiles": rb_sidecar_profiles,
+            "summary": rb_sidecar_summary,
+            "metrics": rb_sidecar_metrics,
+            "available": not rb_sidecar_predictions.empty and not rb_sidecar_summary.empty,
         }
 
         self.available_model_seasons = sorted(self.model)
@@ -917,18 +935,20 @@ class ModelStore:
                 predictions = eligible
         return predictions
 
-    def _wr_sidecar_for_player(self, player_id: str, season: int) -> dict[str, Any] | None:
-        if not self.wr_sidecar.get("available"):
+    def _sidecar_for_player(self, player_id: str, season: int, sidecar_name: str) -> dict[str, Any] | None:
+        sidecar = getattr(self, f"{sidecar_name}_sidecar", {})
+        if not sidecar.get("available"):
             return None
-        predictions = self.wr_sidecar["predictions"]
+        cluster_prefix = f"{sidecar_name}_cluster"
+        predictions = sidecar["predictions"]
         rows = predictions[predictions["player_id"].map(_key).eq(_key(player_id))].copy()
         if "class_season" in rows.columns:
             rows = rows[pd.to_numeric(rows["class_season"], errors="coerce").eq(int(season))]
         if rows.empty:
             return None
         row = rows.iloc[-1]
-        cluster_id = pd.to_numeric(row.get("wr_cluster_id"), errors="coerce")
-        summary = self.wr_sidecar["summary"]
+        cluster_id = pd.to_numeric(row.get(f"{cluster_prefix}_id"), errors="coerce")
+        summary = sidecar["summary"]
         cluster_row = pd.DataFrame()
         if pd.notna(cluster_id) and "cluster_id" in summary.columns:
             cluster_row = summary[pd.to_numeric(summary["cluster_id"], errors="coerce").eq(float(cluster_id))]
@@ -941,7 +961,7 @@ class ModelStore:
             }
         probability_columns = [
             column for column in rows.columns
-            if str(column).startswith("wr_cluster_probability_")
+            if str(column).startswith(f"{cluster_prefix}_probability_")
         ]
         cluster_probabilities = []
         for column in sorted(
@@ -951,13 +971,13 @@ class ModelStore:
             probability_cluster_id = int(str(column).rsplit("_", 1)[-1])
             cluster_probabilities.append({
                 "cluster_id": probability_cluster_id,
-                "label": _wr_style_label(label_map.get(probability_cluster_id, f"WR profile {probability_cluster_id + 1}")),
+                "label": _wr_style_label(label_map.get(probability_cluster_id, f"{sidecar_name.upper()} profile {probability_cluster_id + 1}")),
                 "probability": row.get(column),
             })
         historical_comps = []
-        profiles = self.wr_sidecar.get("profiles", pd.DataFrame())
+        profiles = sidecar.get("profiles", pd.DataFrame())
         profile_features = [
-            column for column in self.wr_sidecar.get("metrics", {}).get("profile_features", [])
+            column for column in sidecar.get("metrics", {}).get("profile_features", [])
             if column in profiles.columns and column in rows.columns
         ]
         if not profiles.empty and profile_features:
@@ -971,8 +991,8 @@ class ModelStore:
             if "nfl_entry_3yr" in historical.columns:
                 entered_nfl = historical[historical["nfl_entry_3yr"].map(_truthy)]
                 historical = entered_nfl
-            if pd.notna(cluster_id) and "wr_cluster_id" in historical.columns:
-                same_cluster = historical[pd.to_numeric(historical["wr_cluster_id"], errors="coerce").eq(float(cluster_id))]
+            if pd.notna(cluster_id) and f"{cluster_prefix}_id" in historical.columns:
+                same_cluster = historical[pd.to_numeric(historical[f"{cluster_prefix}_id"], errors="coerce").eq(float(cluster_id))]
                 if len(same_cluster) >= 5:
                     historical = same_cluster.copy()
             historical_matrix = historical[profile_features].apply(pd.to_numeric, errors="coerce")
@@ -981,21 +1001,22 @@ class ModelStore:
             current_vector = pd.to_numeric(pd.Series({column: row.get(column) for column in profile_features}), errors="coerce")
             current_vector = current_vector.fillna(medians)
             distances = np.sqrt(((historical_matrix.fillna(medians) - current_vector) / scales).pow(2).mean(axis=1))
-            historical["wr_comp_distance"] = distances
-            for _, comp in historical.sort_values("wr_comp_distance").head(5).iterrows():
+            comp_distance = f"{sidecar_name}_comp_distance"
+            historical[comp_distance] = distances
+            for _, comp in historical.sort_values(comp_distance).head(5).iterrows():
                 historical_comps.append({
                     "player_id": comp.get("player_id"),
                     "athlete_name": comp.get("athlete_name"),
                     "class_season": comp.get("class_season"),
-                    "cluster_label": comp.get("wr_cluster_label"),
-                    "similarity_distance": comp.get("wr_comp_distance"),
+                    "cluster_label": _wr_style_label(comp.get(f"{cluster_prefix}_label")),
+                    "similarity_distance": comp.get(comp_distance),
                     "future_3yr_ppr": comp.get("future_3yr_ppr"),
                     "future_3yr_ppg": comp.get("future_3yr_ppg"),
                     "outcome_label": "Useful" if _truthy(comp.get("useful_3yr")) else "Not useful",
                 })
         return _clean_record({
             **row.to_dict(),
-            "wr_cluster_label": _wr_style_label(row.get("wr_cluster_label")),
+            f"{cluster_prefix}_label": _wr_style_label(row.get(f"{cluster_prefix}_label")),
             "cluster_profile": (
                 {
                     **cluster_row.iloc[0].to_dict(),
@@ -1009,8 +1030,14 @@ class ModelStore:
                 reverse=True,
             ),
             "historical_comps": historical_comps,
-            "sidecar_metrics": self.wr_sidecar.get("metrics", {}),
+            "sidecar_metrics": sidecar.get("metrics", {}),
         })
+
+    def _wr_sidecar_for_player(self, player_id: str, season: int) -> dict[str, Any] | None:
+        return self._sidecar_for_player(player_id, season, "wr")
+
+    def _rb_sidecar_for_player(self, player_id: str, season: int) -> dict[str, Any] | None:
+        return self._sidecar_for_player(player_id, season, "rb")
 
     def _historical_nfl_comps(self, row: pd.Series, season: int, limit: int = 6) -> dict[str, Any]:
         """Return same-position historical snapshots whose NFL entry is observed.
@@ -1456,12 +1483,44 @@ class ModelStore:
         self._active_dynasty_cache = out.reset_index(drop=True)
         return self._active_dynasty_cache.copy()
 
+    def _rolling_prospect_dynasty_available(self, season: int, model_mode: str) -> bool:
+        if model_mode == "post_draft" or not self.rolling_model.get("available"):
+            return False
+        score_season = int(self.rolling_model.get("metrics", {}).get("score_season", 0) or 0)
+        return int(season) == score_season
+
     def _prospect_dynasty_frame(self, season: int, model_mode: str) -> pd.DataFrame:
         cache_key = (season, model_mode)
         if cache_key in self._prospect_dynasty_cache:
             return self._prospect_dynasty_cache[cache_key].copy()
         artifact = self._artifact(season, model_mode)
-        predictions = self._current_predictions(season, model_mode)
+        use_rolling = self._rolling_prospect_dynasty_available(season, model_mode)
+        if use_rolling:
+            predictions = self._rolling_predictions_for_view(season, "latest")
+            # Keep the general dynasty universe stable while replacing the
+            # prospect value source. Retain every legacy candidate, and add
+            # only rolling rows that clear the model's explicit draftable
+            # threshold. This lets high-confidence rolling names enter the
+            # dynasty board without treating every snapshot row as a rookie
+            # asset.
+            legacy_candidates = self._current_predictions(season, model_mode)
+            eligible_ids = set(legacy_candidates.get("player_id_key", pd.Series(dtype=str)).map(_key))
+            rolling_draftability = pd.to_numeric(
+                predictions.get(
+                    "draftability_score",
+                    pd.Series(np.nan, index=predictions.index),
+                ),
+                errors="coerce",
+            )
+            eligible_ids.update(
+                predictions.loc[
+                    rolling_draftability.ge(DRAFTABLE_SCORE_THRESHOLD),
+                    "player_id_key",
+                ].map(_key)
+            )
+            predictions = predictions[predictions["player_id_key"].isin(eligible_ids)].copy()
+        else:
+            predictions = self._current_predictions(season, model_mode)
         if predictions.empty:
             return pd.DataFrame()
         predictions = predictions[predictions["final_position"].astype(str).str.upper().isin(DYNASTY_POSITIONS)].copy()
@@ -1475,11 +1534,16 @@ class ModelStore:
         out["team"] = predictions["school"]
         out["class_season"] = predictions["class_season"]
         out["current_season"] = predictions["class_season"]
-        out["experience_years"] = predictions.get("experience_years", 0.0)
+        out["experience_years"] = predictions.get(
+            "experience_years", predictions.get("roster_experience_years", 0.0)
+        )
         out["draft_round"] = predictions.get("draft_round")
         out["draft_pick"] = predictions.get("draft_pick")
         out["current_fantasy_points"] = 0.0
-        if artifact["effective_mode"] == "post_draft":
+        if use_rolling:
+            horizon_columns = [f"predicted_hgb_active_y{horizon}" for horizon in (1, 2, 3)]
+            source_model = "rolling_snapshot_dynasty_bridge"
+        elif artifact["effective_mode"] == "post_draft":
             horizon_columns = [f"predicted_post_draft_y{horizon}" for horizon in (1, 2, 3)]
             source_model = "post_draft_capital_overlay"
         else:
@@ -1494,10 +1558,10 @@ class ModelStore:
             DYNASTY_VALUE_WEIGHTS[horizon] * out[f"predicted_y{horizon}"]
             for horizon in (1, 2, 3)
         )
-        # V5 prospect outputs are unconditional college-to-NFL expectations,
-        # while the live NFL board is a current full-season production scale.
-        # Use the prospect's conditional active grade to locate the equivalent
-        # live player value within the same position, then apply entry and
+        # Prospect outputs are on a college-to-NFL projection scale, while the
+        # live NFL board is a current full-season production scale. Use the
+        # prospect's conditional active grade to locate the equivalent live
+        # player value within the same position, then apply entry and
         # uncertainty risk. Preserve the prospect's horizon shape after this
         # level calibration so the combined board has a coherent unit.
         active_reference = self._active_dynasty_frame()
@@ -1505,10 +1569,19 @@ class ModelStore:
             predictions.get("fantasy_grade_active", predictions.get("fantasy_grade_absolute")),
             errors="coerce",
         ).fillna(50.0).clip(0.0, 100.0)
-        entry_probability = pd.to_numeric(
-            predictions.get("probability_draft_adjusted_entry_y1", predictions.get("probability_hgb_drafted")),
-            errors="coerce",
-        ).fillna(0.25).clip(0.05, 0.95)
+        if use_rolling:
+            entry_probability = pd.to_numeric(
+                predictions.get(
+                    "probability_hgb_hurdle_entry_3yr",
+                    predictions.get("probability_hgb_hurdle_entry_y1", predictions.get("probability_hgb_drafted")),
+                ),
+                errors="coerce",
+            ).fillna(0.25).clip(0.05, 0.95)
+        else:
+            entry_probability = pd.to_numeric(
+                predictions.get("probability_draft_adjusted_entry_y1", predictions.get("probability_hgb_drafted")),
+                errors="coerce",
+            ).fillna(0.25).clip(0.05, 0.95)
         uncertainty_band = predictions["uncertainty_band"] if "uncertainty_band" in predictions else pd.Series(
             "Moderate", index=predictions.index
         )
@@ -1537,6 +1610,9 @@ class ModelStore:
         out["raw_prospect_value_points"] = raw_value
         out["live_reference_value_points"] = live_reference
         out["prospect_risk_multiplier"] = risk_multiplier
+        out["rookie_conditional_grade"] = prospect_grade
+        out["rookie_entry_probability"] = entry_probability
+        out["rookie_source_model"] = source_model
         out["dynasty_value_points"] = sum(
             DYNASTY_VALUE_WEIGHTS[horizon] * out[f"predicted_y{horizon}"]
             for horizon in (1, 2, 3)
@@ -1836,7 +1912,18 @@ class ModelStore:
             "active_week": metrics.get("as_of_week"),
             "prospect_season": prospect_season,
             "prospect_model_requested": prospect_model,
-            "prospect_model_effective": self._artifact(prospect_season, prospect_model)["effective_mode"],
+            "prospect_model_effective": (
+                "rolling_snapshot"
+                if self._rolling_prospect_dynasty_available(prospect_season, prospect_model)
+                else self._artifact(prospect_season, prospect_model)["effective_mode"]
+            ),
+            "prospect_source_model": (
+                "rolling_snapshot_dynasty_bridge"
+                if self._rolling_prospect_dynasty_available(prospect_season, prospect_model)
+                else "post_draft_capital_overlay"
+                if self._artifact(prospect_season, prospect_model)["effective_mode"] == "post_draft"
+                else "pre_draft_v5_expected_value"
+            ),
             "prospects_included": include_prospects,
             "total_assets": int(len(frame)),
             "nfl_players": int(frame["asset_type"].eq("nfl_player").sum()),
@@ -1861,7 +1948,8 @@ class ModelStore:
 
     def dynasty_player(self, asset_id: str, asset_type: str, prospect_season: int = 2026, prospect_model: str = "pre_draft") -> dict[str, Any] | None:
         if asset_type == "prospect":
-            return self.prospect(prospect_season, asset_id.split(":", 1)[-1], prospect_model, "v5")
+            pipeline = "rolling" if self._rolling_prospect_dynasty_available(prospect_season, prospect_model) else "v5"
+            return self.prospect(prospect_season, asset_id.split(":", 1)[-1], prospect_model, pipeline)
         gsis_id = asset_id.split(":", 1)[-1]
         board = self.active_model.get("board", pd.DataFrame())
         if board.empty:
@@ -3314,7 +3402,15 @@ class ModelStore:
             ceiling_column = "fantasy_grade_ceiling" if "fantasy_grade_ceiling" in frame.columns else "fantasy_grade_ridge_hurdle"
             frame = frame.sort_values(ceiling_column, ascending=ascending, na_position="last")
         elif sort in {"model_grade", "grade_value"}:
-            grade_column = "fantasy_grade_combined" if combined_sort else "fantasy_grade_active" if "fantasy_grade_active" in frame.columns else "fantasy_grade_absolute"
+            grade_column = (
+                "combined_board_score"
+                if from_prediction_pool and "combined_board_score" in frame.columns
+                else "fantasy_grade_combined"
+                if combined_sort
+                else "fantasy_grade_active"
+                if "fantasy_grade_active" in frame.columns
+                else "fantasy_grade_absolute"
+            )
             frame = frame.sort_values(grade_column, ascending=ascending, na_position="last")
         elif sort == "team_fpi":
             frame = frame.sort_values("team_fpi", ascending=ascending, na_position="last")
@@ -3518,6 +3614,7 @@ class ModelStore:
                 "snapshot_stage": snapshot_stage,
                 "prospect": prospect,
                 "wr_sidecar": self._wr_sidecar_for_player(player_id, season) if str(prospect.get("position")) == "WR" else None,
+                "rb_sidecar": self._rb_sidecar_for_player(player_id, season) if str(prospect.get("position")) == "RB" else None,
                 "model": _clean_record({field: row.get(field) for field in rolling_fields}),
                 "snapshot_history": snapshot_history,
                 "historical_nfl_comps": historical_comps["rows"],

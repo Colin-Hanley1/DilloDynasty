@@ -396,7 +396,7 @@ function setMode(mode) {
   $("#dynasty-view").classList.toggle("hidden", mode !== "dynasty");
   $("#manager-view").classList.toggle("hidden", mode !== "manager");
   $("#archive-view").classList.toggle("hidden", mode !== "archive");
-  $("#topbar-context").textContent = mode === "prospects" ? "ROLLING SNAPSHOT BOARD" : mode === "dynasty" ? "DYNASTY RANKINGS" : mode === "manager" ? "TEAM MANAGER" : "PLAYER ARCHIVE";
+  $("#topbar-context").textContent = mode === "prospects" ? "ROOKIE BOARD" : mode === "dynasty" ? "DYNASTY RANKINGS" : mode === "manager" ? "TEAM MANAGER" : "PLAYER ARCHIVE";
   if (mode === "prospects") loadProspects();
   else if (mode === "dynasty") loadDynasty();
   else if (mode === "manager") loadManager();
@@ -507,6 +507,7 @@ function prospectTableRow(player) {
   const combinedView = player.rank_scope === "combined eligible pool";
   const snapshotModel = Boolean(player.is_snapshot_model);
   const displayGrade = combinedView ? (player.fantasy_grade_combined ?? player.fantasy_grade_active) : player.fantasy_grade_active;
+  const boardScore = player.combined_board_score ?? (snapshotModel ? null : player.primary_board_score_3yr);
   const entry = player.is_snapshot_model ? player.probability_hgb_hurdle_entry_3yr : player.probability_post_draft_entry_y1 ?? player.probability_draft_adjusted_entry_y1 ?? player.probability_profile_adjusted_entry_y1 ?? player.probability_hgb_hurdle_entry_y1;
   const useful = player.probability_hgb_useful_if_active_y1 ?? player.probability_hgb_useful_y3;
   const [share, shareLabel] = prospectShare(player);
@@ -518,10 +519,10 @@ function prospectTableRow(player) {
   const draftabilityStatus = player.draftability_status || "—";
   const dominanceNote = numeric(player.positional_dominance_score) > 0 ? ` · ${number(player.positional_dominance_score, 0)} positional outlier` : "";
   const modelPrimary = snapshotModel
-    ? `${grade(displayGrade)} · ${html(draftabilityStatus)}`
+    ? `${number(boardScore, 1)} / 100`
     : `${grade(displayGrade)} · ${score(risk)}`;
   const modelSecondary = snapshotModel
-    ? `${percent(player.probability_hgb_drafted)} draft probability · ${percent(player.draftability_score)} sample-adjusted${dominanceNote}`
+    ? `${html(draftabilityStatus)} · ${percent(player.draftability_score)} sample-adjusted${dominanceNote}`
     : `${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected PPG · ${grade(player.fantasy_grade_ceiling)} ceiling`;
   return `<tr class="prospect-row" data-prospect-id="${html(player.player_id)}" data-prospect-season="${html(player.class_season || state.prospectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>${player.board_rank ? `#${number(player.board_rank)}` : "—"}</strong><small>${player.active_rank ? `A${number(player.active_rank)}` : "not ranked"}</small></td>
@@ -546,7 +547,8 @@ function renderProspectTable(rows) {
   const entryHeader = "3YR ENTRY / USEFUL";
   const combinedView = rows.some((row) => row.rank_scope === "combined eligible pool");
   const snapshotBoard = rows.some((row) => row.is_snapshot_model);
-  const gradeHeader = combinedView && snapshotBoard ? "DRAFTABILITY BOARD" : combinedView ? "COMBINED MODEL" : "MODEL";
+  const gradeHeader = snapshotBoard ? "BOARD SCORE" : combinedView ? "COMBINED MODEL" : "MODEL";
+  const gradeSubheader = snapshotBoard ? "0–100 RANK DRIVER" : "MODEL GRADE";
   const header = (label, sort, sublabel, title = label) => {
     const active = state.prospectSort === sort;
     const direction = active ? state.prospectSortDirection : "";
@@ -554,7 +556,7 @@ function renderProspectTable(rows) {
     const ariaSort = active ? direction === "asc" ? "ascending" : "descending" : "none";
     return `<th aria-sort="${ariaSort}" title="${html(title)}"><button class="table-sort-button prospect-sort-button${active ? " is-active" : ""}" type="button" data-prospect-sort="${html(sort)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${arrow}</i></button></th>`;
   };
-  $("#prospect-grid").innerHTML = `<table class="prospect-table rolling-table"><thead><tr>${header("RANK", "grade", "BOARD RANK", "Sort by board rank")}${header("PROSPECT", "name", "PLAYER NAME", "Sort alphabetically by player name")}${header("POS", "position", "POSITION", "Sort by position")}${header("SNAPSHOT", "snapshot", "MODEL STAGE", "Sort by snapshot stage")}${header("PRODUCTION", "fp_per_game", "FP / GAME", "Sort by current college fantasy points per game")}${header("YARD SHARE / USAGE", "share", "TEAM YARDS %", "Sort by position-native share of team passing, rushing, or receiving yards")}${header("ADVANCED", "epa_play", "EPA / PLAY", "Sort by position-native EPA/play; explosive rate is shown in the cell")}${header("TEAM CONTEXT", "team_fpi", "TEAM FPI", "Sort by team FPI")}${header(gradeHeader, "model_grade", "MODEL GRADE", "Sort by model grade")}${header("3YR ENTRY / USEFUL", "entry", "ENTRY PROBABILITY", "Sort by three-year entry probability")}${header("TIER", "tier", "BOARD TIER", "Sort by board tier")}</tr></thead><tbody>${rows.map(prospectTableRow).join("")}</tbody></table>`;
+  $("#prospect-grid").innerHTML = `<table class="prospect-table rolling-table"><thead><tr>${header("RANK", "grade", "BOARD RANK", "Sort by board rank")}${header("PROSPECT", "name", "PLAYER NAME", "Sort alphabetically by player name")}${header("POS", "position", "POSITION", "Sort by position")}${header("SNAPSHOT", "snapshot", "MODEL STAGE", "Sort by snapshot stage")}${header("PRODUCTION", "fp_per_game", "FP / GAME", "Sort by current college fantasy points per game")}${header("YARD SHARE / USAGE", "share", "TEAM YARDS %", "Sort by position-native share of team passing, rushing, or receiving yards")}${header("ADVANCED", "epa_play", "EPA / PLAY", "Sort by position-native EPA/play; explosive rate is shown in the cell")}${header("TEAM CONTEXT", "team_fpi", "TEAM FPI", "Sort by team FPI")}${header(gradeHeader, "model_grade", gradeSubheader, snapshotBoard ? "Sort by the score that drives the rolling board rank" : "Sort by model grade")}${header("3YR ENTRY / USEFUL", "entry", "ENTRY PROBABILITY", "Sort by three-year entry probability")}${header("TIER", "tier", "BOARD TIER", "Sort by board tier")}</tr></thead><tbody>${rows.map(prospectTableRow).join("")}</tbody></table>`;
 }
 
 function prospectQueryNote(payload) {
@@ -580,7 +582,7 @@ async function loadProspects() {
     $("#board-model-label").textContent = payload.pipeline === "rolling" ? "Rolling snapshot" : modelLabel(payload.summary?.primary_board_model);
     const effectiveMode = payload.model_mode_effective || "pre_draft";
     const capitalAvailable = Boolean(payload.model_mode_available);
-    $("#topbar-context").textContent = payload.pipeline === "rolling" ? "ROLLING SNAPSHOT BOARD" : effectiveMode === "post_draft" ? "POST-DRAFT BOARD" : "LEGACY BOARD";
+    $("#topbar-context").textContent = payload.pipeline === "rolling" ? "ROOKIE BOARD" : effectiveMode === "post_draft" ? "POST-DRAFT BOARD" : "LEGACY BOARD";
     const boardedNote = payload.boarded_only ? " · boarded list" : "";
     $("#model-mode-note").textContent = payload.pipeline === "rolling"
       ? `${payload.snapshot_stage === "latest" ? "Latest snapshot" : `After year ${payload.snapshot_stage}`} · production, efficiency, and entry` + prospectQueryNote(payload) + boardedNote
@@ -706,6 +708,9 @@ function dynastyTableRow(asset, marketSources = []) {
   const typeClass = prospect ? "prospect" : "nfl";
   const detailId = asset.profile_id || asset.player_id;
   const status = prospect && asset.status === "capital_available" ? `R${number(asset.draft_round)} · P${number(asset.draft_pick)}` : prospect ? "pre-draft" : (asset.status || "active");
+  const gradeContext = prospect
+    ? `rookie ${grade(asset.rookie_conditional_grade)} · ${percent(asset.rookie_entry_probability)} entry`
+    : `pos ${number(asset.position_grade, 1)}`;
   const liveSignal = prospect
     ? `${html(asset.uncertainty_band || "Unknown")} uncertainty`
     : `${number(asset.smoothed_age_adjusted_ppr_per_game, 1)} PPG smoothed · age ${number(asset.current_age, 1)}`;
@@ -720,7 +725,7 @@ function dynastyTableRow(asset, marketSources = []) {
     <td class="player-cell" data-label="Asset / team"><div class="player-cell-inner">${playerHeadshot(asset)}<div class="player-cell-copy"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${number(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(asset.position)}</b></td>
     <td class="asset-type-cell" data-label="Type"><span class="asset-type-tag ${typeClass}">${typeLabel}</span><small>${html(asset.dynasty_tier || "—")}</small></td>
-    <td class="score-cell active-score" data-label="Dynasty grade"><strong>${grade(asset.dynasty_grade)}</strong><small>pos ${number(asset.position_grade, 1)}</small></td>
+    <td class="score-cell active-score" data-label="Dynasty grade"><strong>${grade(asset.dynasty_grade)}</strong><small>${gradeContext}</small></td>
     <td class="score-cell risk-score" data-label="Value points"><strong>${score(asset.dynasty_value_points)}</strong><small>Y1 ${score(asset.predicted_y1)}</small></td>
     <td class="score-cell" data-label="Y2 / Y3"><strong>${score(asset.predicted_y2)}</strong><small>Y3 ${score(asset.predicted_y3)}</small></td>
     ${marketCells}<td class="score-cell ceiling-score" data-label="Live signal"><strong>${liveSignal}</strong><small>${liveContext}</small></td>
@@ -765,6 +770,8 @@ async function loadDynasty() {
       ? `${activeAsOf} · prospects excluded`
       : summary.prospect_model_effective === "post_draft"
         ? `${activeAsOf} + ${summary.prospect_season} prospects · draft capital included`
+        : summary.prospect_model_effective === "rolling_snapshot"
+          ? `${activeAsOf} + ${summary.prospect_season} prospects · rolling snapshot rookie signal`
         : state.dynastyPostDraft
           ? `${activeAsOf} + ${summary.prospect_season} prospects · no capital-scored class artifact; using pre-draft V5`
           : `${activeAsOf} + ${summary.prospect_season} prospects · pre-draft V5 prospect signal`;
@@ -1345,9 +1352,11 @@ function rollingShareMetric(prospect) {
   return [prospect.current_receiving_yard_share, "receiving-yard share"];
 }
 
-function wrSidecarBlock(sidecar) {
+function positionSidecarBlock(sidecar, role = "WR") {
   if (!sidecar) return "";
-  const wrStyleLabel = (label) => ({
+  const prefix = role.toLowerCase();
+  const sidecarField = (suffix) => `${prefix}_${suffix}`;
+  const styleLabelAlias = (label) => ({
     "Vertical efficient threat": "Vertical Efficiency",
     "Balanced efficiency-risk profile": "Mid-Range Volatility",
     "Balanced field receiver": "Balanced Possession",
@@ -1362,19 +1371,34 @@ function wrSidecarBlock(sidecar) {
     if (numeric(playerValue) === null && numeric(clusterValue) === null) return "";
     return `<div class="wr-sidecar-compare"><span>${html(label)}</span><strong>${formatter(playerValue)}</strong><small>profile avg ${formatter(clusterValue)}</small></div>`;
   };
-  const styleLabel = wrStyleLabel(sidecar.wr_cluster_label || cluster.cluster_label || "WR style profile");
+  const styleLabel = styleLabelAlias(sidecar[sidecarField("cluster_label")] || cluster.cluster_label || `${role} style profile`);
   const styleDescription = cluster.cluster_description || "Style profile based on efficiency, explosiveness, depth, and build.";
-  const styleTags = String(sidecar.wr_style_tags || "").split(" · ").filter(Boolean);
+  const styleTags = String(sidecar[sidecarField("style_tags")] || "").split(" · ").filter(Boolean);
   const tagMarkup = styleTags.map((tag) => `<span>${html(tag)}</span>`).join("");
   const styleAxis = (label, value, note) => {
     const score = numeric(value);
     return `<div><span>${html(label)}</span><strong>${score === null ? "—" : `${number(score, 0)}th`}</strong><small>${html(note)}</small></div>`;
   };
   const memberships = Array.isArray(sidecar.cluster_probabilities) ? sidecar.cluster_probabilities : [];
-  const membershipMarkup = memberships.length ? `<div class="wr-membership"><div class="wr-membership-head"><span>PROFILE</span><span>PROBABILITY</span></div>${memberships.map((profile) => { const probability = Number(profile.probability) || 0; const width = Math.max(0, Math.min(100, probability * 100)); return `<div class="wr-membership-row"><strong>${html(wrStyleLabel(profile.label || `WR profile ${Number(profile.cluster_id) + 1}`))}</strong><div class="wr-membership-track"><i style="width:${width.toFixed(2)}%"></i></div><span>${percent(probability)}</span></div>`; }).join("")}</div>` : "";
+  const membershipMarkup = memberships.length ? `<div class="wr-membership"><div class="wr-membership-head"><span>PROFILE</span><span>PROBABILITY</span></div>${memberships.map((profile) => { const probability = Number(profile.probability) || 0; const width = Math.max(0, Math.min(100, probability * 100)); return `<div class="wr-membership-row"><strong>${html(styleLabelAlias(profile.label || `${role} profile ${Number(profile.cluster_id) + 1}`))}</strong><div class="wr-membership-track"><i style="width:${width.toFixed(2)}%"></i></div><span>${percent(probability)}</span></div>`; }).join("")}</div>` : "";
   const warning = sidecar.sample_flag === "small sample" ? " · small current sample" : "";
   const metrics = sidecar.sidecar_metrics || {};
-  return `<section id="profile-wr" class="profile-section wr-sidecar-section"><div class="profile-section-head"><div><span class="eyebrow">WR PLAYSTYLE</span><h3>${html(styleLabel)}</h3></div><span class="profile-section-tag">STYLE SIDECAR</span></div><div class="wr-style-lede"><div><p>${html(styleDescription)}</p><div class="wr-style-tags">${tagMarkup}</div></div><div class="wr-style-context"><span>USAGE CONTEXT</span><strong>${html(String(sidecar.wr_usage_tier || "unknown").toUpperCase())}</strong><small>${number(sidecar.wr_usage_score, 0)}th percentile share profile · not used to define the cluster</small></div></div><div class="wr-style-axis-grid">${styleAxis("VERTICALITY", sidecar.wr_style_verticality_score, "YPR · YPT · explosive rate")}${styleAxis("EFFICIENCY", sidecar.wr_style_efficiency_score, "EPA/play · catch rate")}${styleAxis("BUILD", sidecar.wr_style_build_score, "height · weight")}</div><div class="wr-sidecar-kpis"><div><span>PROFILE ENTRY</span><strong>${percent(sidecar.wr_role_blended_entry_rate)}</strong><small>${number(sidecar.wr_role_blended_outcome_n)} historical outcomes</small></div><div><span>PROFILE USEFUL</span><strong>${percent(sidecar.wr_role_blended_useful_rate)}</strong><small>${number(sidecar.wr_role_blended_useful_lift, 2)}× average</small></div><div><span>PROFILE FAILURE</span><strong>${percent(sidecar.wr_role_blended_failure_rate)}</strong><small>historical rate</small></div><div><span>PROFILE 3YR PPR</span><strong>${number(sidecar.wr_role_blended_expected_3yr_ppr, 0)}</strong><small>${number(sidecar.wr_role_blended_expected_3yr_ppg, 1)} PPG average</small></div></div><div class="wr-sidecar-meta"><span>SUPPORT ${number(sidecar.wr_cluster_support_n)}</span><span>${number(metrics.selected_cluster_count || metrics.cluster_count)} STYLE PROFILES · SILHOUETTE ${number(metrics.selected_silhouette_score, 2)}</span><span>CONFIDENCE ${html(String(sidecar.wr_style_confidence || "unknown").toUpperCase())}</span><span>MEMBERSHIP ${percent(sidecar.wr_cluster_membership_max)}${warning}</span></div>${membershipMarkup}<div class="wr-sidecar-table"><div class="wr-sidecar-table-head"><span>MEASURE</span><span>PLAYER</span><span>PROFILE AVG</span></div>${comparison("Height", "height_in")} ${comparison("Weight", "weight_lbs")} ${comparison("Yards / reception", "current_yards_per_reception")} ${comparison("Yards / target", "current_yards_per_target")} ${comparison("Receiving EPA / play", "current_receiving_epa_per_play", "epa")} ${comparison("Catch rate", "current_catch_rate", "percent")} ${comparison("Explosive rate", "current_explosive_rate", "percent")} ${comparison("Target share", "current_target_share", "percent")} ${comparison("Receiving yard share", "current_receiving_yard_share", "percent")}</div></section>`;
+  const measures = role === "RB"
+    ? `${comparison("Height", "height_in")} ${comparison("Weight", "weight_lbs")} ${comparison("Yards / carry", "current_rush_yards_per_carry")} ${comparison("Rush EPA / play", "current_rush_epa_per_play", "epa")} ${comparison("Rush explosive rate", "current_rush_explosive_rate", "percent")} ${comparison("Receiving role share", "current_receiving_role_share", "percent")} ${comparison("Receiving yards / target", "current_receiving_yards_per_target")} ${comparison("Receiving EPA / play", "current_receiving_epa_per_play", "epa")} ${comparison("Catch rate", "current_receiving_catch_rate", "percent")}`
+    : `${comparison("Height", "height_in")} ${comparison("Weight", "weight_lbs")} ${comparison("Yards / reception", "current_yards_per_reception")} ${comparison("Yards / target", "current_yards_per_target")} ${comparison("Receiving EPA / play", "current_receiving_epa_per_play", "epa")} ${comparison("Catch rate", "current_catch_rate", "percent")} ${comparison("Explosive rate", "current_explosive_rate", "percent")} ${comparison("Target share", "current_target_share", "percent")} ${comparison("Receiving yard share", "current_receiving_yard_share", "percent")}`;
+  const axisMarkup = role === "RB"
+    ? `${styleAxis("RUSHING", sidecar[sidecarField("style_rushing_score")], "YPC · rush EPA · explosive rate")}${styleAxis("RECEIVING", sidecar[sidecarField("style_receiving_score")], "role share · YPT · catch rate")}${styleAxis("BUILD", sidecar[sidecarField("style_build_score")], "height · weight")}`
+    : `${styleAxis("VERTICALITY", sidecar[sidecarField("style_verticality_score")], "YPR · YPT · explosive rate")}${styleAxis("EFFICIENCY", sidecar[sidecarField("style_efficiency_score")], "EPA/play · catch rate")}${styleAxis("BUILD", sidecar[sidecarField("style_build_score")], "height · weight")}`;
+  const usageNote = role === "RB" ? "rush share + team opportunity · not used to define the cluster" : "target share + receiving-yard share · not used to define the cluster";
+  return `<section id="profile-${prefix}" class="profile-section wr-sidecar-section"><div class="profile-section-head"><div><span class="eyebrow">${role} PLAYSTYLE</span><h3>${html(styleLabel)}</h3></div><span class="profile-section-tag">STYLE SIDECAR</span></div><div class="wr-style-lede"><div><p>${html(styleDescription)}</p><div class="wr-style-tags">${tagMarkup}</div></div><div class="wr-style-context"><span>USAGE CONTEXT</span><strong>${html(String(sidecar[sidecarField("usage_tier")] || "unknown").toUpperCase())}</strong><small>${number(sidecar[sidecarField("usage_score")], 0)}th percentile ${html(usageNote)}</small></div></div><div class="wr-style-axis-grid">${axisMarkup}</div><div class="wr-sidecar-kpis"><div><span>PROFILE ENTRY</span><strong>${percent(sidecar[sidecarField("role_blended_entry_rate")])}</strong><small>${number(sidecar[sidecarField("role_blended_outcome_n")])} historical outcomes</small></div><div><span>PROFILE USEFUL</span><strong>${percent(sidecar[sidecarField("role_blended_useful_rate")])}</strong><small>${number(sidecar[sidecarField("role_blended_useful_lift")], 2)}× average</small></div><div><span>PROFILE FAILURE</span><strong>${percent(sidecar[sidecarField("role_blended_failure_rate")])}</strong><small>historical rate</small></div><div><span>PROFILE 3YR PPR</span><strong>${number(sidecar[sidecarField("role_blended_expected_3yr_ppr")], 0)}</strong><small>${number(sidecar[sidecarField("role_blended_expected_3yr_ppg")], 1)} PPG average</small></div></div><div class="wr-sidecar-meta"><span>SUPPORT ${number(sidecar[sidecarField("cluster_support_n")])}</span><span>${number(metrics.selected_cluster_count || metrics.cluster_count)} STYLE PROFILES · SILHOUETTE ${number(metrics.selected_silhouette_score, 2)}</span><span>CONFIDENCE ${html(String(sidecar[sidecarField("style_confidence")] || "unknown").toUpperCase())}</span><span>MEMBERSHIP ${percent(sidecar[sidecarField("cluster_membership_max")])}${warning}</span></div>${membershipMarkup}<div class="wr-sidecar-table"><div class="wr-sidecar-table-head"><span>MEASURE</span><span>PLAYER</span><span>PROFILE AVG</span></div>${measures}</div></section>`;
+}
+
+function wrSidecarBlock(sidecar) {
+  return positionSidecarBlock(sidecar, "WR");
+}
+
+function rbSidecarBlock(sidecar) {
+  return positionSidecarBlock(sidecar, "RB");
 }
 
 function rollingGradeContext(prospect, model) {
@@ -1444,7 +1468,7 @@ function renderProfile(payload, prospectMode = false) {
     return cells ? `<div class="feature-group"><span class="eyebrow">${group.title}</span><div class="feature-grid">${cells}</div></div>` : "";
   }).join("");
   const rolling = prospectMode && Boolean(prospect.is_snapshot_model || model.is_snapshot_model || payload.pipeline === "rolling");
-  const rollingMarkup = rolling ? `${rollingSnapshotProfile(prospect, model)}${wrSidecarBlock(payload.wr_sidecar)}` : "";
+  const rollingMarkup = rolling ? `${rollingSnapshotProfile(prospect, model)}${wrSidecarBlock(payload.wr_sidecar)}${rbSidecarBlock(payload.rb_sidecar)}` : "";
   const modelMarkup = prospectMode ? modelBlock(model, prospect) : "";
   const historicalComps = payload.historical_nfl_comps || profile.historical_nfl_comps || [];
   const historicalCompMeta = payload.historical_nfl_comp_meta || profile.historical_nfl_comp_meta || {};
@@ -1459,6 +1483,7 @@ function renderProfile(payload, prospectMode = false) {
     rolling ? ["Snapshot", "profile-snapshot"] : null,
     modelMarkup ? ["Model", "profile-model"] : null,
     payload.wr_sidecar ? ["WR profile", "profile-wr"] : null,
+    payload.rb_sidecar ? ["RB profile", "profile-rb"] : null,
     ["College", "profile-production"],
     compMarkup ? ["NFL comps", "profile-comps"] : null,
     ["Timeline", "profile-timeline"],
@@ -1607,7 +1632,7 @@ async function boot() {
     $$('[data-local-only="true"]').forEach((element) => element.remove());
     $$('[data-static-unavailable="true"]').forEach((element) => element.remove());
     const status = $(".app-status");
-    if (status) status.innerHTML = '<span class="status-dot"></span><span>PUBLIC STATIC SITE</span><span class="status-divider">/</span><span id="topbar-context">ROLLING SNAPSHOT BOARD</span>';
+    if (status) status.innerHTML = '<span class="status-dot"></span><span>PUBLIC STATIC SITE</span><span class="status-divider">/</span><span id="topbar-context">ROOKIE BOARD</span>';
     const brand = document.querySelector(".brand-lockup small");
     if (brand) brand.textContent = "PUBLIC ROLLING SNAPSHOT";
     try {

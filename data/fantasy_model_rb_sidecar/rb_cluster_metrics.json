@@ -1,0 +1,115 @@
+{
+  "model_version": "rb_playstyle_gmm_sidecar_v1_style_first",
+  "position": "RB",
+  "score_season": 2026,
+  "profile_features": [
+    "height_in",
+    "weight_lbs",
+    "current_rush_yards_per_carry",
+    "current_rush_epa_per_play",
+    "current_rush_explosive_rate",
+    "current_receiving_role_share",
+    "current_receiving_yards_per_target",
+    "current_receiving_epa_per_play",
+    "current_receiving_catch_rate"
+  ],
+  "cluster_count": 3,
+  "selected_cluster_count": 3,
+  "selected_silhouette_score": 0.13769930191181004,
+  "silhouette_sweep": [
+    {
+      "cluster_count": 2,
+      "silhouette_score": 0.11579337985116114,
+      "min_cluster_n": 124,
+      "min_supported_n": 30,
+      "valid": true,
+      "within_selection_tolerance": false
+    },
+    {
+      "cluster_count": 3,
+      "silhouette_score": 0.13769930191181004,
+      "min_cluster_n": 36,
+      "min_supported_n": 30,
+      "valid": true,
+      "within_selection_tolerance": true
+    },
+    {
+      "cluster_count": 4,
+      "silhouette_score": NaN,
+      "min_cluster_n": 27,
+      "min_supported_n": 30,
+      "valid": false,
+      "within_selection_tolerance": false
+    },
+    {
+      "cluster_count": 5,
+      "silhouette_score": NaN,
+      "min_cluster_n": 5,
+      "min_supported_n": 30,
+      "valid": false,
+      "within_selection_tolerance": false
+    },
+    {
+      "cluster_count": 6,
+      "silhouette_score": NaN,
+      "min_cluster_n": 23,
+      "min_supported_n": 30,
+      "valid": false,
+      "within_selection_tolerance": false
+    },
+    {
+      "cluster_count": 7,
+      "silhouette_score": NaN,
+      "min_cluster_n": 4,
+      "min_supported_n": 30,
+      "valid": false,
+      "within_selection_tolerance": false
+    },
+    {
+      "cluster_count": 8,
+      "silhouette_score": NaN,
+      "min_cluster_n": 9,
+      "min_supported_n": 30,
+      "valid": false,
+      "within_selection_tolerance": false
+    }
+  ],
+  "historical_training_rows": 422,
+  "current_rows": 1182,
+  "current_eligible_rows": 352,
+  "current_small_sample_rows": 830,
+  "global_outcome_n": 422,
+  "global_entry_rate": 0.6753554502369669,
+  "global_useful_rate": 0.12322274881516587,
+  "global_expected_3yr_ppr": 120.25194312796206,
+  "global_expected_3yr_ppg": 3.8678648965881015,
+  "minimum_rush_attempts": 40.0,
+  "minimum_profile_games": 4.0,
+  "minimum_cluster_support": 30,
+  "style_axes": {
+    "rushing": "percentile blend of yards/carry, rush EPA/play, and explosive-run rate",
+    "receiving": "percentile blend of receiving role share, yards/target, receiving EPA/play, and catch rate",
+    "build": "percentile blend of height and weight",
+    "usage_context": "percentile blend of rush-yard share and team opportunity share; not used to define the cluster"
+  },
+  "useful_ppg_threshold": 10.0,
+  "validation": {
+    "splits": 6,
+    "rows": 250,
+    "mean_entry_brier": 0.22274347867876096,
+    "mean_entry_auc": 0.5551587092224032,
+    "mean_entry_brier_top_profile": 0.2224592373710446,
+    "mean_entry_auc_top_profile": 0.5485161270374914,
+    "mean_useful_brier": 0.09925686347913233,
+    "mean_useful_auc": 0.4822300604390864,
+    "mean_useful_brier_top_profile": 0.0992626873090538,
+    "mean_useful_auc_top_profile": 0.5103949415716502,
+    "mean_useful_average_precision": 0.18499462975420497,
+    "mean_cluster_useful_spread": 0.28415701494809
+  },
+  "outcome_definition": {
+    "entry_3yr": "any NFL games within three seasons",
+    "useful_3yr": "three-year NFL fantasy PPG >= 10.0 for RB",
+    "projection": "posterior-weighted blend of GMM RB style-profile outcomes shrunk toward the global RB prior"
+  }
+}

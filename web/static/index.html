@@ -3,25 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Dillo Dynasty / Player Board</title>
-    <link rel="stylesheet" href="./styles.css?v=20261224-profile-3" />
+    <title>Dillo Dynasty / Rookie Board</title>
+    <link rel="icon" type="image/png" href="./assets/dillo-armadillo.png" />
+    <link rel="stylesheet" href="./styles.css?v=20261224-brand-1" />
   </head>
   <body>
     <header class="site-rail">
-      <a class="brand-lockup" href="./index.html" aria-label="Dillo Dynasty home"><span class="brand-mark">D</span><span><strong>DILLO DYNASTY</strong><small>ROLLING SNAPSHOT MODEL</small></span></a>
+      <a class="brand-lockup" href="./index.html" aria-label="Dillo Dynasty home"><span class="brand-mark"><img class="brand-art" src="./assets/dillo-armadillo.png" alt="" /></span><span><strong>DILLO DYNASTY</strong><small>ROLLING SNAPSHOT MODEL</small></span></a>
       <nav class="mode-tabs" aria-label="Primary navigation">
-        <button class="mode-tab active" data-mode="prospects" aria-selected="true"><span>01</span> Board</button>
-        <button class="mode-tab" data-mode="dynasty" aria-selected="false"><span>02</span> Dynasty</button>
-        <button class="mode-tab" data-mode="manager" data-local-only="true" aria-selected="false"><span>03</span> Manager</button>
-        <button class="mode-tab" data-mode="archive" aria-selected="false"><span>04</span> Archive</button>
-        <a class="mode-tab" href="./methodology.html"><span>05</span> Methodology</a>
+        <button class="mode-tab active" data-mode="prospects" aria-selected="true"><span>01</span> Rookie Board</button>
+        <a class="mode-tab" href="./methodology.html"><span>02</span> Methodology</a>
       </nav>
-      <div class="rail-state"><span id="topbar-context">ROLLING SNAPSHOT BOARD</span></div>
+      <div class="rail-state"><span id="topbar-context">ROOKIE BOARD</span></div>
     </header>
 
     <main class="app-main">
       <div class="workspace">
-        <div class="view-label"><strong>Rolling snapshot board <span id="board-season-label">2026</span></strong><span id="board-model-label">Rolling snapshot</span><span id="site-updated">Local build</span></div>
+        <div class="view-label"><strong>Rookie board <span id="board-season-label">2026</span></strong><span id="board-model-label">Rolling snapshot</span><span id="site-updated">Local build</span></div>
 
       <section id="prospect-view" class="view-panel">
         <div class="board-controls">
@@ -33,7 +31,7 @@
           <label class="control-block control-search"><span>Find a player</span><input id="prospect-search" type="search" placeholder="Player or school / press /" autocomplete="off" /></label>
         </div>
         <div class="query-row">
-          <label class="control-block"><span>Sort output by</span><select id="prospect-sort"><option value="grade">Board rank</option><option value="model_grade">Model grade</option><option value="draftability">Draftability</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option><option value="team_fpi">Team FPI</option><option value="entry">3YR entry probability</option><option value="snapshot">Snapshot stage</option><option value="position">Position</option><option value="tier">Board tier</option><option value="projection">Risk-adjusted points</option><option value="active">Active talent</option><option value="ceiling">Ceiling</option><option value="certainty">Tightest spread</option><option value="name">Player name</option></select></label>
+          <label class="control-block"><span>Sort output by</span><select id="prospect-sort"><option value="grade">Board rank</option><option value="model_grade">Board score</option><option value="draftability">Draftability</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option><option value="team_fpi">Team FPI</option><option value="entry">3YR entry probability</option><option value="snapshot">Snapshot stage</option><option value="position">Position</option><option value="tier">Board tier</option><option value="projection">Risk-adjusted points</option><option value="active">Active talent</option><option value="ceiling">Ceiling</option><option value="certainty">Tightest spread</option><option value="name">Player name</option></select></label>
           <label class="control-block"><span>Metric threshold</span><select id="prospect-metric"><option value="">No threshold</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option></select></label>
           <label class="control-block"><span>Minimum value</span><input id="prospect-metric-min" type="number" step="0.01" min="0" placeholder="e.g. .10" /></label>
           <label class="control-block"><span>Volume floor</span><select id="prospect-volume-field"><option value="">No volume floor</option><option value="games">Games</option><option value="opportunity">Opportunities</option><option value="native_plays">Native explosive denominator</option><option value="pass_attempts">Pass attempts</option><option value="pass_plays">Pass plays</option><option value="rush_attempts">Rush attempts</option><option value="rush_plays">Rush plays</option><option value="targets">Targets</option><option value="target_plays">Target plays</option><option value="receptions">Receptions</option><option value="pass_yards">Pass yards</option><option value="rush_yards">Rush yards</option><option value="receiving_yards">Receiving yards</option></select></label>
