@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="How the Dynasty Model rolling snapshot board is built, validated, and interpreted." />
+    <title>Dillo Dynasty / Methodology</title>
+    <link rel="stylesheet" href="./styles.css?v=20261224-profile-3" />
+    <style>
+      .methodology { max-width: 1040px; }
+      .method-head { padding: 17px 0 16px; border-bottom: 2px solid var(--ink); }
+      .method-head h1 { margin: 8px 0 0; font: 500 30px var(--sans); }
+      .method-head p { max-width: 700px; margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+      .methodology article { max-width: 860px; margin-top: 18px; padding: 22px 0; border-top: 0; background: transparent; }
+      .methodology h2 { margin: 0 0 9px; font: 500 20px var(--sans); }
+      .methodology h3 { margin: 21px 0 7px; font: 500 15px var(--sans); }
+      .methodology p, .methodology li { color: var(--muted); font-size: 13px; line-height: 1.65; }
+      .methodology ul { padding-left: 20px; }
+      .methodology code { color: var(--acid-dark); font-family: var(--mono); font-size: .9em; }
+      .methodology .back-link { color: var(--acid-dark); font: 8px var(--mono); text-decoration: none; text-transform: uppercase; letter-spacing: .08em; }
+    </style>
+  </head>
+  <body>
+    <header class="site-rail">
+      <a class="brand-lockup" href="./index.html" aria-label="Dillo Dynasty home"><span class="brand-mark">D</span><span><strong>DILLO DYNASTY</strong><small>ROLLING SNAPSHOT MODEL</small></span></a>
+      <nav class="mode-tabs" aria-label="Primary navigation">
+        <a class="mode-tab" href="./index.html"><span>01</span> Board</a>
+        <a class="mode-tab" href="./index.html"><span>02</span> Dynasty</a>
+        <a class="mode-tab" href="./index.html"><span>03</span> Manager</a>
+        <a class="mode-tab" href="./index.html"><span>04</span> Archive</a>
+        <a class="mode-tab active" href="./methodology.html"><span>05</span> Methodology</a>
+      </nav>
+      <div class="rail-state"><span>METHOD</span></div>
+    </header>
+    <main class="app-main">
+      <div class="workspace methodology">
+        <section class="method-head"><a class="back-link" href="./index.html">← Board</a><h1>Methodology</h1><p>The board uses college production, usage, efficiency, team context, and NFL outcomes to rank the current class.</p></section>
+        <article>
+        <h2>Rolling snapshot model</h2>
+        <p>Players are evaluated using the latest available college snapshot rather than a single end-of-career label. The model is independent from the consensus board and does not require mock-draft placement to create its primary signal.</p>
+        <h3>What is displayed</h3>
+        <ul>
+          <li>College production and opportunity rates.</li>
+          <li>Position-native EPA/play, explosive-play rate, and role share.</li>
+          <li>Team environment, recruiting context, and historical support.</li>
+          <li>Expected NFL-entry probability, draftability signal, and uncertainty.</li>
+        </ul>
+        <h3>How to read the ranking</h3>
+        <p>The rolling big board blends sample-adjusted draftability, position-normalized expected value, and a small positional-dominance adjustment for genuine outliers. A high ranking is not a guarantee of NFL success; it is a compact statement about current evidence and modeled translation.</p>
+        <h3>WR profiles</h3>
+        <p>Wide receivers also receive membership probabilities across historical playstyle profiles. These comparisons add context to the primary rolling model.</p>
+        <h3>Data and limitations</h3>
+        <p>Rates should be read with their volume denominators. Small samples, unusual roles, missing team context, and out-of-distribution traits are shown in the player profile.</p>
+        </article>
+        <footer class="site-footer"><span>DILLO DYNASTY / ROLLING SNAPSHOT</span><span>Model version and update timestamp appear on the public board.</span></footer>
+      </div>
+    </main>
+  </body>
+</html>

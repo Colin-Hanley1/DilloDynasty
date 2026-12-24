@@ -29,6 +29,7 @@ MODEL_DIRS = {
 ACTIVE_MODEL_DIR = ROOT / "data" / "fantasy_model_active"
 ROLLING_MODEL_DIR = ROOT / "data" / "fantasy_model_rolling"
 WR_SIDECAR_DIR = ROOT / "data" / "fantasy_model_wr_sidecar"
+ESPN_ROSTER_GLOB = ROOT / "data" / "source"
 DRAFTABILITY_SAMPLE_GAMES = 4.0
 DRAFTABLE_SCORE_THRESHOLD = 0.55
 WATCH_SCORE_THRESHOLD = 0.35
@@ -156,6 +157,15 @@ class ModelStore:
         self.players["player_id_key"] = self.players["player_id"].map(_key)
         self.players["season"] = pd.to_numeric(self.players["season"], errors="coerce").astype("Int64")
 
+        self.headshots = self._load_headshots()
+        headshot_map = self.headshots.set_index("player_id_key") if not self.headshots.empty else pd.DataFrame()
+        if not headshot_map.empty:
+            self.players["headshot_url"] = self.players["player_id_key"].map(headshot_map["headshot_url"])
+            self.players["headshot_alt"] = self.players["player_id_key"].map(headshot_map["headshot_alt"])
+        else:
+            self.players["headshot_url"] = None
+            self.players["headshot_alt"] = None
+
         self.linkage = pd.read_parquet(NFL_LINKAGE_PATH)
         self.linkage["player_id_key"] = self.linkage["college_player_id"].map(_key)
         self.nfl_season = pd.read_parquet(NFL_SEASON_PATH)
@@ -235,6 +245,9 @@ class ModelStore:
                     # PerformanceWarning for every artifact.
                     frame = frame.copy()
                     frame["player_id_key"] = frame["player_id"].map(_key)
+                    if not self.headshots.empty:
+                        frame["headshot_url"] = frame["player_id_key"].map(headshot_map["headshot_url"])
+                        frame["headshot_alt"] = frame["player_id_key"].map(headshot_map["headshot_alt"])
                     self.model[season][key] = frame
 
         rolling_metrics = _read_json(ROLLING_MODEL_DIR / "rolling_metrics.json")
@@ -248,6 +261,9 @@ class ModelStore:
             if not frame.empty and "player_id" in frame.columns:
                 frame = frame.copy()
                 frame["player_id_key"] = frame["player_id"].map(_key)
+                if not self.headshots.empty:
+                    frame["headshot_url"] = frame["player_id_key"].map(headshot_map["headshot_url"])
+                    frame["headshot_alt"] = frame["player_id_key"].map(headshot_map["headshot_alt"])
             rolling_frames.append(frame)
         rolling_board, rolling_predictions, rolling_snapshots = rolling_frames
         self.rolling_model = {
@@ -264,6 +280,9 @@ class ModelStore:
         for frame in (wr_sidecar_predictions, wr_sidecar_profiles, wr_sidecar_summary):
             if not frame.empty and "player_id" in frame.columns:
                 frame["player_id_key"] = frame["player_id"].map(_key)
+                if not self.headshots.empty:
+                    frame["headshot_url"] = frame["player_id_key"].map(headshot_map["headshot_url"])
+                    frame["headshot_alt"] = frame["player_id_key"].map(headshot_map["headshot_alt"])
         self.wr_sidecar = {
             "predictions": wr_sidecar_predictions,
             "profiles": wr_sidecar_profiles,
@@ -283,6 +302,9 @@ class ModelStore:
             frame = self.active_model[key]
             if not frame.empty and "player_id" in frame.columns:
                 frame["player_id_key"] = frame["player_id"].map(_key)
+                if not self.headshots.empty:
+                    frame["headshot_url"] = frame["player_id_key"].map(headshot_map["headshot_url"])
+                    frame["headshot_alt"] = frame["player_id_key"].map(headshot_map["headshot_alt"])
         self.mock_draft_consensus = self._load_mock_draft_consensus()
         self._inactive_nfl_cache: dict[int, pd.DataFrame] = {}
         self._active_dynasty_cache: pd.DataFrame | None = None
@@ -290,6 +312,34 @@ class ModelStore:
         self._manager_universe_cache: dict[tuple[int, str, int], pd.DataFrame] = {}
         self._market_source_cache: dict[str, tuple[int, pd.DataFrame]] = {}
         self._historical_nfl_comp_cache: dict[tuple[str, int, str, int | None], dict[str, Any]] = {}
+
+    @staticmethod
+    def _load_headshots() -> pd.DataFrame:
+        """Load the latest cached ESPN college headshot for each player."""
+        frames = []
+        for path in sorted(ESPN_ROSTER_GLOB.glob("espn_cfb_*/rosters.parquet")):
+            try:
+                frame = pd.read_parquet(path, columns=["season", "athlete_id", "headshot_href", "headshot_alt"])
+            except (FileNotFoundError, ValueError):
+                continue
+            frame = frame.rename(columns={"athlete_id": "player_id", "headshot_href": "headshot_url"})
+            frame["player_id_key"] = frame["player_id"].map(_key)
+            frame["season"] = pd.to_numeric(frame["season"], errors="coerce")
+            frame["headshot_url"] = frame["headshot_url"].where(frame["headshot_url"].notna(), "")
+            frame["headshot_alt"] = frame["headshot_alt"].where(frame["headshot_alt"].notna(), "")
+            frames.append(frame[["player_id_key", "season", "headshot_url", "headshot_alt"]])
+        if not frames:
+            return pd.DataFrame(columns=["player_id_key", "headshot_url", "headshot_alt"])
+        all_rows = pd.concat(frames, ignore_index=True)
+        all_rows = all_rows[all_rows["player_id_key"].ne("") & all_rows["headshot_url"].astype(str).str.strip().ne("")]
+        if all_rows.empty:
+            return pd.DataFrame(columns=["player_id_key", "headshot_url", "headshot_alt"])
+        return (
+            all_rows.sort_values(["player_id_key", "season"])
+            .groupby("player_id_key", as_index=False)
+            .tail(1)[["player_id_key", "headshot_url", "headshot_alt"]]
+            .reset_index(drop=True)
+        )
 
     @staticmethod
     def league_state() -> dict[str, Any]:
@@ -456,6 +506,8 @@ class ModelStore:
             "player_id": row.get("player_id"),
             "athlete_name": row.get("athlete_name"),
             "school": row.get("school") or "Unknown school",
+            "headshot_url": row.get("headshot_url"),
+            "headshot_alt": row.get("headshot_alt") or row.get("athlete_name"),
             "team_id": row.get("team_id"),
             "position": position,
             "class_season": row.get("class_season") or season,
@@ -3621,6 +3673,8 @@ class ModelStore:
             "athlete_name": identity.get("athlete_name"),
             "position": identity.get("position"),
             "school": identity.get("school"),
+            "headshot_url": identity.get("headshot_url"),
+            "headshot_alt": identity.get("headshot_alt") or identity.get("athlete_name"),
         })
         profile_rows = rows.copy()
         share_fields = {
@@ -3708,7 +3762,7 @@ class ModelStore:
         else:
             latest = latest.sort_values("career_college_yards", ascending=False, na_position="last")
         fields = [
-            "player_id", "athlete_name", "position", "season", "school", "games", "career_seasons", "career_games",
+            "player_id", "athlete_name", "headshot_url", "headshot_alt", "position", "season", "school", "games", "career_seasons", "career_games",
             "career_college_yards", "fantasy_points_non_ppr", "fantasy_points_half_ppr", "fantasy_points_full_ppr",
             "last_season", "has_nfl_identity",
         ]

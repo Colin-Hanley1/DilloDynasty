@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dillo Dynasty / Player Board</title>
+    <link rel="stylesheet" href="./styles.css?v=20261224-profile-3" />
+  </head>
+  <body>
+    <header class="site-rail">
+      <a class="brand-lockup" href="./index.html" aria-label="Dillo Dynasty home"><span class="brand-mark">D</span><span><strong>DILLO DYNASTY</strong><small>ROLLING SNAPSHOT MODEL</small></span></a>
+      <nav class="mode-tabs" aria-label="Primary navigation">
+        <button class="mode-tab active" data-mode="prospects" aria-selected="true"><span>01</span> Board</button>
+        <button class="mode-tab" data-mode="dynasty" aria-selected="false"><span>02</span> Dynasty</button>
+        <button class="mode-tab" data-mode="manager" data-local-only="true" aria-selected="false"><span>03</span> Manager</button>
+        <button class="mode-tab" data-mode="archive" aria-selected="false"><span>04</span> Archive</button>
+        <a class="mode-tab" href="./methodology.html"><span>05</span> Methodology</a>
+      </nav>
+      <div class="rail-state"><span id="topbar-context">ROLLING SNAPSHOT BOARD</span></div>
+    </header>
+
+    <main class="app-main">
+      <div class="workspace">
+        <div class="view-label"><strong>Rolling snapshot board <span id="board-season-label">2026</span></strong><span id="board-model-label">Rolling snapshot</span><span id="site-updated">Local build</span></div>
+
+      <section id="prospect-view" class="view-panel">
+        <div class="board-controls">
+          <label class="control-block"><span>Class</span><select id="prospect-season"><option value="2026">2026</option><option value="2025">2025</option></select></label>
+          <label class="control-block"><span>Snapshot</span><select id="prospect-snapshot-stage"><option value="latest">Latest snapshot</option><option value="1">After year 1</option><option value="2">After year 2</option><option value="3">After year 3</option><option value="4">After year 4</option></select></label>
+          <label class="control-block"><span>Pool</span><select id="prospect-pool"><option value="board">Board only</option><option value="boarded">Boarded only</option><option value="all">All eligible</option></select></label>
+          <label class="control-block"><span>Position</span><select id="prospect-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
+          <label class="control-block"><span>Tier</span><select id="prospect-tier"><option value="ALL">All tiers</option><option value="Tier 1">Tier 1</option><option value="Tier 2">Tier 2</option><option value="Tier 3">Tier 3</option><option value="Monitor">Monitor</option></select></label>
+          <label class="control-block control-search"><span>Find a player</span><input id="prospect-search" type="search" placeholder="Player or school / press /" autocomplete="off" /></label>
+        </div>
+        <div class="query-row">
+          <label class="control-block"><span>Sort output by</span><select id="prospect-sort"><option value="grade">Board rank</option><option value="model_grade">Model grade</option><option value="draftability">Draftability</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option><option value="team_fpi">Team FPI</option><option value="entry">3YR entry probability</option><option value="snapshot">Snapshot stage</option><option value="position">Position</option><option value="tier">Board tier</option><option value="projection">Risk-adjusted points</option><option value="active">Active talent</option><option value="ceiling">Ceiling</option><option value="certainty">Tightest spread</option><option value="name">Player name</option></select></label>
+          <label class="control-block"><span>Metric threshold</span><select id="prospect-metric"><option value="">No threshold</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option></select></label>
+          <label class="control-block"><span>Minimum value</span><input id="prospect-metric-min" type="number" step="0.01" min="0" placeholder="e.g. .10" /></label>
+          <label class="control-block"><span>Volume floor</span><select id="prospect-volume-field"><option value="">No volume floor</option><option value="games">Games</option><option value="opportunity">Opportunities</option><option value="native_plays">Native explosive denominator</option><option value="pass_attempts">Pass attempts</option><option value="pass_plays">Pass plays</option><option value="rush_attempts">Rush attempts</option><option value="rush_plays">Rush plays</option><option value="targets">Targets</option><option value="target_plays">Target plays</option><option value="receptions">Receptions</option><option value="pass_yards">Pass yards</option><option value="rush_yards">Rush yards</option><option value="receiving_yards">Receiving yards</option></select></label>
+          <label class="control-block"><span>Minimum volume</span><input id="prospect-volume-min" type="number" step="1" min="0" placeholder="e.g. 200" /></label>
+        </div>
+        <div class="board-grid">
+          <aside class="board-aside">
+            <div id="model-mode-note" class="model-mode-note hidden" aria-live="polite"></div>
+            <div id="board-metrics" class="metric-grid hidden"></div>
+            <section class="analytics-grid" aria-label="Board analytics">
+              <div class="data-panel composition-panel"><div class="panel-heading"><div><span class="eyebrow">Composition</span><h2>Signal mix</h2></div><span class="panel-note">VIEW</span></div><div id="signal-chart" class="bar-list"></div></div>
+              <div class="data-panel"><div class="panel-heading"><div><span class="eyebrow">Distribution</span><h2>By position</h2></div><span class="panel-note">COUNT</span></div><div id="position-chart" class="bar-list"></div></div>
+              <div class="data-panel"><div class="panel-heading"><div><span class="eyebrow">Risk profile</span><h2>Uncertainty</h2></div><span class="panel-note">ENTRY + SPREAD</span></div><div id="uncertainty-chart" class="bar-list"></div></div>
+            </section>
+          </aside>
+          <div class="board-canvas">
+            <div class="table-toolbar"><div><strong><span id="prospect-count">—</span> prospects</strong></div><span class="table-scroll-note">Swipe sideways for columns</span></div>
+            <div id="prospect-grid" class="table-shell" aria-live="polite"></div>
+            <div id="prospect-empty" class="empty-state hidden"><strong>No prospects match this cut.</strong><span>Broaden the filters or clear the search.</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="dynasty-view" class="view-panel hidden">
+        <div class="archive-head dynasty-head"><div><div class="eyebrow">DYNASTY RANKINGS</div><h2>Dynasty rankings</h2></div><p>Active NFL players and prospects on one future-value scale.</p></div>
+        <div class="filter-strip dynasty-controls">
+          <label><span>AS OF</span><select id="dynasty-season"><option value="2025">2025</option></select></label>
+          <label><span>PROSPECT CLASS</span><select id="dynasty-prospect-season"><option value="2026">2026</option></select></label>
+          <label class="model-toggle" title="Include current prospect projections"><span>PROSPECTS</span><div class="toggle-control"><input id="dynasty-include-prospects" type="checkbox" role="switch" checked /><span class="toggle-track" aria-hidden="true"></span><strong>Include class</strong></div></label>
+          <label class="model-toggle" data-static-unavailable="true" title="Use actual draft capital when available"><span>CAPITAL</span><div class="toggle-control"><input id="dynasty-post-draft" type="checkbox" role="switch" /><span class="toggle-track" aria-hidden="true"></span><strong>Use draft capital</strong></div></label>
+          <label><span>POSITION</span><select id="dynasty-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
+          <label><span>SORT</span><select id="dynasty-sort"><option value="value">Dynasty value</option><option value="y1">Near-term Y1</option><option value="ceiling">Prospect ceiling</option><option value="market_average">Market average</option><option value="market_dynastyprocess">DynastyProcess</option><option value="market_fantasypros">FantasyPros</option><option value="market_fantasycalc">FantasyCalc</option><option value="market_dynastynerds">Dynasty Nerds</option><option value="position">Position</option><option value="name">Player name</option></select></label>
+          <label class="search-field"><span>SEARCH</span><input id="dynasty-search" type="search" placeholder="Player or team" autocomplete="off" /></label>
+        </div>
+        <div id="dynasty-mode-note" class="model-mode-note" aria-live="polite"></div>
+        <div class="market-comparison-bar"><div><span class="eyebrow">MARKET SOURCES</span><span id="market-source-note">Compare against selected market snapshots.</span></div><div class="market-source-checks"><label><input id="market-dynastyprocess" type="checkbox" data-market-source="dynastyprocess" /><span>DynastyProcess</span></label><label><input id="market-fantasypros" type="checkbox" data-market-source="fantasypros" /><span>FantasyPros</span></label><label><input id="market-fantasycalc" type="checkbox" data-market-source="fantasycalc" /><span>FantasyCalc</span></label><label><input id="market-dynastynerds" type="checkbox" data-market-source="dynastynerds" /><span>Dynasty Nerds</span></label></div></div>
+        <div id="dynasty-metrics" class="metric-grid dynasty-metrics"></div>
+        <div class="table-toolbar"><div><strong><span id="dynasty-count">—</span> assets in view</strong></div><span class="table-scroll-note">Swipe sideways for columns</span></div>
+        <div id="dynasty-grid" class="table-shell" aria-live="polite"></div>
+        <div id="dynasty-empty" class="empty-state hidden"><strong>No dynasty assets match this cut.</strong><span>Include prospects or broaden the filters.</span></div>
+      </section>
+
+      <section id="manager-view" class="view-panel hidden">
+        <div class="archive-head manager-head"><div><div class="eyebrow">MANAGER</div><h2>Dynasty manager</h2></div><p>Roster, lineup coverage, targets, and trade suggestions.</p></div>
+        <div class="manager-league-toolbar">
+          <label class="manager-league-name"><span>LEAGUE</span><input id="manager-league-name" type="text" placeholder="My dynasty league" maxlength="60" /></label>
+          <label><span>ACTIVE TEAM</span><select id="manager-active-team"></select></label>
+          <button id="manager-add-team" class="manager-toolbar-action" type="button">+ Add team</button>
+          <button id="manager-export" class="manager-toolbar-action" type="button">↓ Download JSON</button>
+          <button id="manager-import-button" class="manager-toolbar-action" type="button">↑ Load JSON</button>
+          <input id="manager-import-file" type="file" accept="application/json,.json" hidden />
+          <span id="manager-save-state" class="manager-save-state">SAVED LOCALLY</span>
+        </div>
+        <div id="manager-league-status" class="manager-league-status" aria-live="polite"></div>
+        <div class="manager-layout">
+          <aside class="data-panel manager-setup-panel">
+            <div class="panel-heading"><div><span class="eyebrow">TEAM</span><h2>Roster inputs</h2></div><span class="panel-note">BROWSER</span></div>
+            <label class="manager-input"><span>TEAM NAME</span><input id="manager-team-name" type="text" placeholder="My dynasty team" maxlength="40" /></label>
+            <div class="manager-pick-editor">
+              <div class="manager-pick-heading"><span>FUTURE PICKS</span><small>Specific slots or tiers</small></div>
+              <div class="manager-pick-grid">
+                <label><span>YEAR</span><select id="manager-pick-year"><option value="2026">2026</option><option value="2027" selected>2027</option><option value="2028">2028</option><option value="2029">2029</option><option value="2030">2030</option><option value="2031">2031</option><option value="2032">2032</option><option value="2033">2033</option><option value="2034">2034</option></select></label>
+                <label><span>ROUND</span><select id="manager-pick-round"><option value="1">Round 1</option><option value="2">Round 2</option><option value="3">Round 3</option><option value="4">Round 4</option><option value="5">Round 5</option><option value="6">Round 6</option><option value="7">Round 7</option></select></label>
+                <label><span>TYPE</span><select id="manager-pick-tier"><option value="exact">Exact pick</option><option value="early">Early</option><option value="mid" selected>Mid</option><option value="late">Late</option></select></label>
+                <label id="manager-pick-slot-wrap"><span>SLOT</span><select id="manager-pick-slot"><option value="1">Pick 01</option><option value="2">Pick 02</option><option value="3">Pick 03</option><option value="4">Pick 04</option><option value="5">Pick 05</option><option value="6">Pick 06</option><option value="7">Pick 07</option><option value="8">Pick 08</option><option value="9">Pick 09</option><option value="10">Pick 10</option><option value="11">Pick 11</option><option value="12">Pick 12</option></select></label>
+              </div>
+              <button id="manager-add-pick" class="manager-pick-add" type="button">+ Add pick</button>
+              <div id="manager-pick-list" class="manager-pick-list"></div>
+            </div>
+            <div class="manager-settings-label"><span>STARTER SETTINGS</span><small>Used for lineup coverage</small></div>
+            <div class="manager-setting-grid">
+              <label><span>QB</span><select id="manager-qb"><option value="1" selected>1</option><option value="2">2</option></select></label>
+              <label><span>RB</span><select id="manager-rb"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>
+              <label><span>WR</span><select id="manager-wr"><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option></select></label>
+              <label><span>TE</span><select id="manager-te"><option value="1" selected>1</option><option value="2">2</option></select></label>
+              <label><span>FLEX (RB/WR/TE)</span><select id="manager-flex"><option value="0">0</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>
+              <label><span>SUPERFLEX (QB/RB/WR/TE)</span><select id="manager-superflex-slots"><option value="0" selected>0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+            </div>
+            <button id="manager-analyze" class="manager-action" type="button">Analyze roster <span>→</span></button>
+            <p class="manager-local-note">Autosaved to <code>dynasty_league.json</code>; browser storage is a fallback. Model artifacts remain read-only.</p>
+          </aside>
+          <div class="manager-main">
+            <div id="manager-hero" class="manager-hero"></div>
+            <div id="manager-metrics" class="metric-grid manager-metrics"></div>
+            <div class="manager-columns">
+              <section class="data-panel manager-recommendations"><div class="panel-heading"><div><span class="eyebrow">NEXT</span><h2>Suggested actions</h2></div><span class="panel-note">MODEL</span></div><div id="manager-recommendation-list" class="recommendation-list"></div></section>
+              <section class="data-panel manager-needs"><div class="panel-heading"><div><span class="eyebrow">LINEUP COVERAGE</span><h2>Projected starters</h2></div><span class="panel-note">Y1 / Y2 / Y3</span></div><div id="manager-lineup" class="lineup-grid"></div><div id="manager-strength" class="starter-bench-grid"></div></section>
+            </div>
+            <section class="data-panel manager-roster-panel"><div class="panel-heading"><div><span class="eyebrow">ROSTER STATE</span><h2>Your assets</h2></div><span id="manager-roster-count" class="panel-note">0 PLAYERS</span></div><div id="manager-roster" class="manager-roster-list"></div></section>
+            <section class="data-panel manager-targets-panel"><div class="panel-heading"><div><span class="eyebrow">TARGETS</span><h2>Targets to consider</h2></div><span class="panel-note">POSITION NEEDS</span></div><div id="manager-targets" class="manager-target-list"></div></section>
+            <section class="data-panel manager-waivers-panel"><div class="panel-heading"><div><span class="eyebrow">WAIVER WIRE</span><h2>Highest lineup lifts</h2></div><span class="panel-note">UNROSTERED ASSETS</span></div><div id="manager-waivers" class="manager-waiver-list"></div></section>
+          </div>
+        </div>
+        <div class="league-analytics-grid">
+          <section class="data-panel league-overview-panel"><div class="panel-heading"><div><span class="eyebrow">LEAGUE</span><h2>Power map</h2></div><span id="manager-league-count" class="panel-note">0 TEAMS</span></div><div id="manager-league-overview" class="league-overview"></div></section>
+          <section class="data-panel league-trades-panel"><div class="panel-heading"><div><span class="eyebrow">TRADE MARKET</span><h2>Suggested deals</h2></div><span id="manager-trade-status" class="panel-note">MODEL EDGE / MARKET FAIR</span></div><div id="manager-trades" class="trade-list"></div></section>
+          <section class="data-panel league-draft-panel"><div class="panel-heading"><div><span class="eyebrow">DRAFT</span><h2>Draft board</h2></div><span class="panel-note">OWNED PICKS</span></div><div id="manager-draft" class="draft-list"></div></section>
+          <section class="data-panel league-picks-panel"><div class="panel-heading"><div><span class="eyebrow">DRAFT ORDER</span><h2>Draft order</h2></div><span class="panel-note">BY YEAR / ROUND</span></div><div id="manager-pick-board" class="pick-board"></div></section>
+        </div>
+        <section class="data-panel manager-finder-panel"><div class="panel-heading"><div><span class="eyebrow">PLAYERS</span><h2>Add players</h2></div><span class="panel-note">NFL + PROSPECTS</span></div><div class="manager-finder-controls"><label class="search-field"><span>SEARCH</span><input id="manager-search" type="search" placeholder="Player or team" autocomplete="off" /></label><label><span>POSITION</span><select id="manager-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label></div><div id="manager-finder" class="manager-finder-list"></div></section>
+      </section>
+
+      <section id="archive-view" class="view-panel hidden">
+        <div class="archive-head"><div><div class="eyebrow">PLAYER ARCHIVE</div><h2>Player archive</h2></div><p>Historical college and NFL rows.</p></div>
+        <div class="filter-strip archive-controls">
+          <label><span>SEASON</span><select id="history-season"><option value="ALL">All seasons</option></select></label>
+          <label><span>POSITION</span><select id="history-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
+          <label><span>SORT</span><select id="history-sort"><option value="production">College output</option><option value="nfl">NFL full PPR</option><option value="season">Most recent season</option><option value="name">Player name</option></select></label>
+          <label class="search-field"><span>SEARCH</span><input id="history-search" type="search" placeholder="Player or school" autocomplete="off" /></label>
+        </div>
+        <div class="table-toolbar"><div><span class="eyebrow">LINKED PLAYERS</span><strong><span id="history-count">—</span> names in view</strong></div><span class="table-scroll-note">Swipe sideways for columns</span></div>
+        <div id="history-list" class="archive-table-shell" aria-live="polite"></div>
+        <div id="history-empty" class="empty-state hidden"><strong>No players match this cut.</strong><span>Broaden the filters or clear the search.</span></div>
+      </section>
+
+      <footer class="site-footer"><span>DILLO DYNASTY / ROLLING SNAPSHOT</span><span>College production · advanced context · NFL-entry adjusted future-PPR value</span></footer>
+      </div>
+    </main>
+
+    <div id="detail-overlay" class="detail-overlay hidden" aria-hidden="true">
+      <button id="detail-backdrop" class="detail-backdrop" aria-label="Close profile"></button>
+      <aside id="detail-panel" class="detail-panel" aria-label="Player profile"><button id="detail-close" class="detail-close" aria-label="Close profile">×</button><div id="detail-content" class="detail-content"></div></aside>
+    </div>
+    <div id="toast" class="toast" role="status"></div>
+    <script src="./config.js?v=20261223"></script>
+    <script src="./app.js?v=20261224-profile-1"></script>
+  </body>
+</html>

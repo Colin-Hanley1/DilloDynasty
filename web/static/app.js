@@ -95,6 +95,21 @@ const score = (value) => numeric(value) === null ? "—" : Number(value).toFixed
 const grade = (value) => numeric(value) === null ? "—" : Number(value).toFixed(1);
 const slug = (value) => String(value || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const truthy = (value) => value === true || ["true", "1", "yes", "y"].includes(String(value).toLowerCase());
+function playerInitials(name) {
+  const parts = String(name || "?").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return parts.length === 1 ? parts[0].slice(0, 2).toUpperCase() : `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function playerHeadshot(player, className = "player-headshot") {
+  const name = player?.headshot_alt || player?.athlete_name || "Player";
+  const url = String(player?.headshot_url || "").trim();
+  const fallback = playerInitials(name);
+  const image = url
+    ? `<img src="${html(url)}" alt="" loading="lazy" decoding="async" onerror="this.remove();this.parentElement.classList.add('headshot-missing')">`
+    : "";
+  return `<span class="${className}${url ? " has-image" : " headshot-missing"}" role="img" aria-label="${html(name)} headshot"><span class="headshot-initials">${fallback}</span>${image}</span>`;
+}
 const siteConfig = window.DYNASTY_CONFIG || {};
 const staticSite = Boolean(siteConfig.staticMode);
 const staticDataRoot = String(siteConfig.dataRoot || "./data/").replace(/\/?$/, "/");
@@ -510,7 +525,7 @@ function prospectTableRow(player) {
     : `${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected PPG · ${grade(player.fantasy_grade_ceiling)} ceiling`;
   return `<tr class="prospect-row" data-prospect-id="${html(player.player_id)}" data-prospect-season="${html(player.class_season || state.prospectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>${player.board_rank ? `#${number(player.board_rank)}` : "—"}</strong><small>${player.active_rank ? `A${number(player.active_rank)}` : "not ranked"}</small></td>
-    <td class="player-cell" data-label="Prospect"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><small>${html(player.profile_cluster || "no profile cluster")} · ${html(experience)} ${rowFlagMarkup(player)}</small></td>
+    <td class="player-cell" data-label="Prospect"><div class="player-cell-inner">${playerHeadshot(player)}<div class="player-cell-copy"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><small>${html(player.profile_cluster || "no profile cluster")} · ${html(experience)} ${rowFlagMarkup(player)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(player.position)}</b></td>
     <td class="snapshot-cell" data-label="Snapshot"><strong>${stage}</strong><small>${html(player.snapshot_label || "current snapshot")}</small></td>
     <td class="production-cell" data-label="Production"><strong>${number(player.current_fp_per_game, 1)} FP/G</strong><small>${prospectProductionLine(player)}</small><small>${number(player.career_fp_per_game, 1)} career · ${number(player.current_games)} games</small></td>
@@ -702,7 +717,7 @@ function dynastyTableRow(asset, marketSources = []) {
     : "";
   return `<tr class="prospect-row dynasty-row" data-dynasty-id="${html(asset.asset_id)}" data-dynasty-type="${html(asset.asset_type)}" data-profile-id="${html(detailId)}" data-dynasty-season="${html(asset.class_season || state.dynastyProspectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>#${number(asset.dynasty_rank)}</strong><small>${html(asset.position)} ${number(asset.position_rank)}</small></td>
-    <td class="player-cell" data-label="Asset / team"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${number(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></td>
+    <td class="player-cell" data-label="Asset / team"><div class="player-cell-inner">${playerHeadshot(asset)}<div class="player-cell-copy"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${number(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(asset.position)}</b></td>
     <td class="asset-type-cell" data-label="Type"><span class="asset-type-tag ${typeClass}">${typeLabel}</span><small>${html(asset.dynasty_tier || "—")}</small></td>
     <td class="score-cell active-score" data-label="Dynasty grade"><strong>${grade(asset.dynasty_grade)}</strong><small>pos ${number(asset.position_grade, 1)}</small></td>
@@ -1393,6 +1408,11 @@ function renderProfile(payload, prospectMode = false) {
   const position = prospect.position || identity.position || "—";
   const name = prospect.athlete_name || identity.athlete_name || "Player profile";
   const school = prospect.school || identity.school || "Unknown school";
+  const profileHeadshot = playerHeadshot({
+    athlete_name: name,
+    headshot_url: prospect.headshot_url || identity.headshot_url,
+    headshot_alt: prospect.headshot_alt || identity.headshot_alt || name,
+  }, "profile-headshot");
   const nflRows = profile.nfl || [];
   const collegeRows = profile.college || [];
   const career = profile.career || {};
@@ -1430,7 +1450,7 @@ function renderProfile(payload, prospectMode = false) {
     ["Timeline", "profile-timeline"],
     ["NFL", "profile-nfl"],
   ].filter(Boolean).map(([label, id]) => `<a href="#${id}">${label}</a>`).join("");
-  $("#detail-content").innerHTML = `<div class="profile-sheet"><header class="profile-hero"><div class="profile-hero-top"><div class="profile-topline"><span>PLAYER FILE</span><span>/</span><span>${html(position)}</span><span>/</span><span>${prospectMode ? `${number(prospect.class_season)} CLASS` : "HISTORICAL"}</span></div><span class="profile-source">${rolling ? "ROLLING SNAPSHOT" : prospectMode ? html(modelLabel(value("primary_board_model"))) : "COLLEGE ARCHIVE"}</span></div><div class="profile-title-row"><div><h2>${html(name)}</h2><p>${html(school)} · ${html(prospect.role_archetype || identity.nfl_position || "college profile")}</p></div><div class="profile-hero-scores">${heroGrade}<div class="profile-rank-block"><span>BOARD RANK</span><strong>${rankValue}</strong><small>${rankNote}</small></div></div></div><div class="profile-meta"><span>${prospectMode ? `${number(prospect.college_seasons)} college seasons` : `${number(career.college_seasons)} college seasons`}</span><span>${number(career.games)} college games</span><span>${nflRows.length ? `${nflRows.length} NFL seasons linked` : "No linked NFL production"}</span></div>${profileFlags}</header><nav class="profile-nav" aria-label="Profile sections"><span>JUMP TO</span>${profileNavLinks}</nav><main class="profile-body">
+  $("#detail-content").innerHTML = `<div class="profile-sheet"><header class="profile-hero"><div class="profile-hero-top"><div class="profile-topline"><span>PLAYER FILE</span><span>/</span><span>${html(position)}</span><span>/</span><span>${prospectMode ? `${number(prospect.class_season)} CLASS` : "HISTORICAL"}</span></div><span class="profile-source">${rolling ? "ROLLING SNAPSHOT" : prospectMode ? html(modelLabel(value("primary_board_model"))) : "COLLEGE ARCHIVE"}</span></div><div class="profile-title-row"><div class="profile-identity">${profileHeadshot}<div><h2>${html(name)}</h2><p>${html(school)} · ${html(prospect.role_archetype || identity.nfl_position || "college profile")}</p></div></div><div class="profile-hero-scores">${heroGrade}<div class="profile-rank-block"><span>BOARD RANK</span><strong>${rankValue}</strong><small>${rankNote}</small></div></div></div><div class="profile-meta"><span>${prospectMode ? `${number(prospect.college_seasons)} college seasons` : `${number(career.college_seasons)} college seasons`}</span><span>${number(career.games)} college games</span><span>${nflRows.length ? `${nflRows.length} NFL seasons linked` : "No linked NFL production"}</span></div>${profileFlags}</header><nav class="profile-nav" aria-label="Profile sections"><span>JUMP TO</span>${profileNavLinks}</nav><main class="profile-body">
     ${rollingMarkup}
     ${modelMarkup}
     <section id="profile-production" class="profile-section production-section"><div class="profile-section-head"><div><span class="eyebrow">COLLEGE SIGNAL</span><h3>Production profile</h3></div><span class="profile-section-tag">OPPONENT ADJUSTED</span></div>${featureMarkup || `<p class="quiet-copy">No current model feature payload is available.</p>`}</section>
