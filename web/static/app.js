@@ -390,13 +390,13 @@ function setMode(mode) {
 
 function modelLabel(value) {
   const model = String(value || "");
-  if (model.includes("rolling_snapshot")) return "INDEPENDENT ROLLING SNAPSHOT";
-  if (model.includes("post_draft")) return "POST-DRAFT CAPITAL OVERLAY";
-  if (model.includes("draftability")) return "EXPECTED VALUE + CONSERVATIVE DRAFTABILITY GATE";
-  if (model.includes("profile_entry_prior")) return "EXPECTED VALUE + PROFILE ENTRY PRIOR";
-  if (model.includes("conditional_active")) return "EXPECTED VALUE + ACTIVE TALENT";
-  if (model.includes("expected")) return "EXPECTED VALUE + CEILING";
-  return "CALIBRATED CONSENSUS";
+  if (model.includes("rolling_snapshot")) return "ROLLING SNAPSHOT";
+  if (model.includes("post_draft")) return "POST-DRAFT";
+  if (model.includes("draftability")) return "DRAFTABILITY";
+  if (model.includes("profile_entry_prior")) return "PROFILE ENTRY";
+  if (model.includes("conditional_active")) return "ACTIVE TALENT";
+  if (model.includes("expected")) return "EXPECTED VALUE";
+  return "MODEL OUTPUT";
 }
 
 function countBy(rows, key) {
@@ -463,9 +463,9 @@ function rowFlagMarkup(player) {
 }
 
 function prospectShare(player) {
-  if (player.position === "QB") return [player.current_pass_yard_share, "pass yards"];
-  if (player.position === "RB") return [player.current_rush_yard_share, "rush yards"];
-  return [player.current_receiving_yard_share, "receiving yards"];
+  if (player.position === "QB") return [player.current_pass_yard_share, "pass-yard share"];
+  if (player.position === "RB") return [player.current_rush_yard_share, "rush-yard share"];
+  return [player.current_receiving_yard_share, "receiving-yard share"];
 }
 
 function prospectEfficiency(player) {
@@ -509,17 +509,17 @@ function prospectTableRow(player) {
     ? `${percent(player.probability_hgb_drafted)} draft probability · ${percent(player.draftability_score)} sample-adjusted${dominanceNote}`
     : `${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected PPG · ${grade(player.fantasy_grade_ceiling)} ceiling`;
   return `<tr class="prospect-row" data-prospect-id="${html(player.player_id)}" data-prospect-season="${html(player.class_season || state.prospectSeason)}" tabindex="0">
-    <td class="rank-cell"><strong>${player.board_rank ? `#${number(player.board_rank)}` : "—"}</strong><small>${player.active_rank ? `A${number(player.active_rank)}` : "not ranked"}</small></td>
-    <td class="player-cell"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><small>${html(player.profile_cluster || "no profile cluster")} · ${html(experience)} ${rowFlagMarkup(player)}</small></td>
-    <td class="position-cell"><b>${html(player.position)}</b></td>
-    <td class="snapshot-cell"><strong>${stage}</strong><small>${html(player.snapshot_label || "current snapshot")}</small></td>
-    <td class="production-cell"><strong>${number(player.current_fp_per_game, 1)} FP/G</strong><small>${prospectProductionLine(player)}</small><small>${number(player.career_fp_per_game, 1)} career · ${number(player.current_games)} games</small></td>
-    <td class="usage-cell"><strong>${number(player.current_opportunity_per_game, 1)} opp/G</strong><small>${percent(share)} ${shareLabel} · ${percent(player.current_team_opportunity_share)} team opp</small></td>
-    <td class="efficiency-cell"><strong>${number(player.current_position_epa_per_play, 2)} EPA/play</strong><small>${percent(player.current_explosive_rate)} explosive · ${number(player.current_explosive_plays)}/${number(player.current_explosive_denominator)} plays</small><small>${number(efficiency, 1)} ${efficiencyLabel} · ${shareTrend(player.share_trend)}</small></td>
-    <td class="context-cell"><strong>FPI ${number(player.team_fpi, 1)}</strong><small>${number(player.team_epa_offense, 1)} off EPA · ${percent(player.team_pass_rate)} pass rate</small></td>
-    <td class="score-cell model-score"><strong>${modelPrimary}</strong><small>${modelSecondary}</small><small>${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected PPG · ${grade(player.fantasy_grade_ceiling)} ceiling</small></td>
-    <td class="prob-cell"><strong>${percent(entry)}</strong><small>use ${percent(useful)} · ${html(player.uncertainty_band || "Unknown")}</small></td>
-    <td class="tier-cell"><span class="tier-tag ${tier}">${html(player.board_tier || "Monitor")}</span><small>${html(player.board_signal || "No signal")}</small></td>
+    <td class="rank-cell" data-label="Rank"><strong>${player.board_rank ? `#${number(player.board_rank)}` : "—"}</strong><small>${player.active_rank ? `A${number(player.active_rank)}` : "not ranked"}</small></td>
+    <td class="player-cell" data-label="Prospect"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><small>${html(player.profile_cluster || "no profile cluster")} · ${html(experience)} ${rowFlagMarkup(player)}</small></td>
+    <td class="position-cell" data-label="Position"><b>${html(player.position)}</b></td>
+    <td class="snapshot-cell" data-label="Snapshot"><strong>${stage}</strong><small>${html(player.snapshot_label || "current snapshot")}</small></td>
+    <td class="production-cell" data-label="Production"><strong>${number(player.current_fp_per_game, 1)} FP/G</strong><small>${prospectProductionLine(player)}</small><small>${number(player.career_fp_per_game, 1)} career · ${number(player.current_games)} games</small></td>
+    <td class="usage-cell" data-label="Yard share / usage"><strong>${percent(share)} ${shareLabel}</strong><small>${number(player.current_opportunity_per_game, 1)} opp/G · ${percent(player.current_team_opportunity_share)} team opp</small></td>
+    <td class="efficiency-cell" data-label="Advanced"><strong>${number(player.current_position_epa_per_play, 2)} EPA/play</strong><small>${percent(player.current_explosive_rate)} explosive · ${number(player.current_explosive_plays)}/${number(player.current_explosive_denominator)} plays</small><small>${number(efficiency, 1)} ${efficiencyLabel} · ${shareTrend(player.share_trend)}</small></td>
+    <td class="context-cell" data-label="Team context"><strong>FPI ${number(player.team_fpi, 1)}</strong><small>${number(player.team_epa_offense, 1)} off EPA · ${percent(player.team_pass_rate)} pass rate</small></td>
+    <td class="score-cell model-score" data-label="Model grade"><strong>${modelPrimary}</strong><small>${modelSecondary}</small><small>${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected PPG · ${grade(player.fantasy_grade_ceiling)} ceiling</small></td>
+    <td class="prob-cell" data-label="Entry / useful"><strong>${percent(entry)}</strong><small>use ${percent(useful)} · ${html(player.uncertainty_band || "Unknown")}</small></td>
+    <td class="tier-cell" data-label="Tier"><span class="tier-tag ${tier}">${html(player.board_tier || "Monitor")}</span><small>${html(player.board_signal || "No signal")}</small></td>
   </tr>`;
 }
 
@@ -539,7 +539,7 @@ function renderProspectTable(rows) {
     const ariaSort = active ? direction === "asc" ? "ascending" : "descending" : "none";
     return `<th aria-sort="${ariaSort}" title="${html(title)}"><button class="table-sort-button prospect-sort-button${active ? " is-active" : ""}" type="button" data-prospect-sort="${html(sort)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${arrow}</i></button></th>`;
   };
-  $("#prospect-grid").innerHTML = `<table class="prospect-table rolling-table"><thead><tr>${header("RANK", "grade", "BOARD RANK", "Sort by board rank")}${header("PROSPECT", "name", "PLAYER NAME", "Sort alphabetically by player name")}${header("POS", "position", "POSITION", "Sort by position")}${header("SNAPSHOT", "snapshot", "MODEL STAGE", "Sort by snapshot stage")}${header("PRODUCTION", "fp_per_game", "FP / GAME", "Sort by current college fantasy points per game")}${header("USAGE / SHARE", "opportunity_per_game", "OPP / GAME", "Sort by current opportunity per game")}${header("ADVANCED", "epa_play", "EPA / PLAY", "Sort by position-native EPA/play; explosive rate is shown in the cell")}${header("TEAM CONTEXT", "team_fpi", "TEAM FPI", "Sort by team FPI")}${header(gradeHeader, "model_grade", "MODEL GRADE", "Sort by model grade")}${header("3YR ENTRY / USEFUL", "entry", "ENTRY PROBABILITY", "Sort by three-year entry probability")}${header("TIER", "tier", "BOARD TIER", "Sort by board tier")}</tr></thead><tbody>${rows.map(prospectTableRow).join("")}</tbody></table>`;
+  $("#prospect-grid").innerHTML = `<table class="prospect-table rolling-table"><thead><tr>${header("RANK", "grade", "BOARD RANK", "Sort by board rank")}${header("PROSPECT", "name", "PLAYER NAME", "Sort alphabetically by player name")}${header("POS", "position", "POSITION", "Sort by position")}${header("SNAPSHOT", "snapshot", "MODEL STAGE", "Sort by snapshot stage")}${header("PRODUCTION", "fp_per_game", "FP / GAME", "Sort by current college fantasy points per game")}${header("YARD SHARE / USAGE", "share", "TEAM YARDS %", "Sort by position-native share of team passing, rushing, or receiving yards")}${header("ADVANCED", "epa_play", "EPA / PLAY", "Sort by position-native EPA/play; explosive rate is shown in the cell")}${header("TEAM CONTEXT", "team_fpi", "TEAM FPI", "Sort by team FPI")}${header(gradeHeader, "model_grade", "MODEL GRADE", "Sort by model grade")}${header("3YR ENTRY / USEFUL", "entry", "ENTRY PROBABILITY", "Sort by three-year entry probability")}${header("TIER", "tier", "BOARD TIER", "Sort by board tier")}</tr></thead><tbody>${rows.map(prospectTableRow).join("")}</tbody></table>`;
 }
 
 function prospectQueryNote(payload) {
@@ -562,18 +562,18 @@ async function loadProspects() {
     const payload = await request(`/api/prospects?${query}`);
     if (requestId !== state.activeRequest) return;
     $("#board-season-label").textContent = payload.season;
-    $("#board-model-label").textContent = payload.pipeline === "rolling" ? "ROLLING SNAPSHOT HURDLE" : modelLabel(payload.summary?.primary_board_model);
+    $("#board-model-label").textContent = payload.pipeline === "rolling" ? "Rolling snapshot" : modelLabel(payload.summary?.primary_board_model);
     const effectiveMode = payload.model_mode_effective || "pre_draft";
     const capitalAvailable = Boolean(payload.model_mode_available);
     $("#topbar-context").textContent = payload.pipeline === "rolling" ? "ROLLING SNAPSHOT BOARD" : effectiveMode === "post_draft" ? "POST-DRAFT BOARD" : "LEGACY BOARD";
-    const boardedNote = payload.boarded_only ? " · allowlist: " + (payload.boarded_file || "data/boarded_players.csv") : "";
+    const boardedNote = payload.boarded_only ? " · boarded list" : "";
     $("#model-mode-note").textContent = payload.pipeline === "rolling"
-      ? `Independent rolling snapshot · ${payload.snapshot_stage === "latest" ? "latest available college snapshot per player" : `after college year ${payload.snapshot_stage}`} · production + advanced features + NFL entry hurdle` + prospectQueryNote(payload) + boardedNote
+      ? `${payload.snapshot_stage === "latest" ? "Latest snapshot" : `After year ${payload.snapshot_stage}`} · production, efficiency, and entry` + prospectQueryNote(payload) + boardedNote
       : effectiveMode === "post_draft"
-      ? "Draft capital included · actual round/pick overlay" + boardedNote
+      ? "Post-draft capital included" + boardedNote
       : state.prospectModel === "post_draft" && !capitalAvailable
-        ? "Draft capital requested · no capital-scored board for this class; showing legacy pre-draft model" + boardedNote
-        : "Pre-draft college signal · draft capital excluded" + boardedNote;
+        ? "Pre-draft output · no capital overlay" + boardedNote
+        : "Pre-draft output · capital excluded" + boardedNote;
     $("#prospect-count").textContent = number(payload.total);
     renderBoardMetrics(payload);
     renderBoardAnalytics(payload.rows || []);
@@ -619,7 +619,7 @@ function marketRankCell(asset, source = null) {
     `Δ model ${modelDelta}`,
     averageDelta === null ? null : `Δ avg ${averageDelta}`,
   ].filter(Boolean).join(" · ");
-  return `<td class="score-cell market-score" data-market-sort="${rank === null ? "" : rank}"><strong>${rank === null ? "—" : `#${number(rank)}`}</strong><small>${secondary || "no match"}</small></td>`;
+  return `<td class="score-cell market-score" data-label="${html(average ? "Market average" : marketSourceLabel(source))}" data-market-sort="${rank === null ? "" : rank}"><strong>${rank === null ? "—" : `#${number(rank)}`}</strong><small>${secondary || "no match"}</small></td>`;
 }
 
 function marketHeader(label, sortKey, sublabel) {
@@ -701,14 +701,14 @@ function dynastyTableRow(asset, marketSources = []) {
     ? `${marketRankCell(asset)}${marketSources.map((source) => marketRankCell(asset, source)).join("")}`
     : "";
   return `<tr class="prospect-row dynasty-row" data-dynasty-id="${html(asset.asset_id)}" data-dynasty-type="${html(asset.asset_type)}" data-profile-id="${html(detailId)}" data-dynasty-season="${html(asset.class_season || state.dynastyProspectSeason)}" tabindex="0">
-    <td class="rank-cell"><strong>#${number(asset.dynasty_rank)}</strong><small>${html(asset.position)} ${number(asset.position_rank)}</small></td>
-    <td class="player-cell"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${number(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></td>
-    <td class="position-cell"><b>${html(asset.position)}</b></td>
-    <td class="asset-type-cell"><span class="asset-type-tag ${typeClass}">${typeLabel}</span><small>${html(asset.dynasty_tier || "—")}</small></td>
-    <td class="score-cell active-score"><strong>${grade(asset.dynasty_grade)}</strong><small>pos ${number(asset.position_grade, 1)}</small></td>
-    <td class="score-cell risk-score"><strong>${score(asset.dynasty_value_points)}</strong><small>Y1 ${score(asset.predicted_y1)}</small></td>
-    <td class="score-cell"><strong>${score(asset.predicted_y2)}</strong><small>Y3 ${score(asset.predicted_y3)}</small></td>
-    ${marketCells}<td class="score-cell ceiling-score"><strong>${liveSignal}</strong><small>${liveContext}</small></td>
+    <td class="rank-cell" data-label="Rank"><strong>#${number(asset.dynasty_rank)}</strong><small>${html(asset.position)} ${number(asset.position_rank)}</small></td>
+    <td class="player-cell" data-label="Asset / team"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${number(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></td>
+    <td class="position-cell" data-label="Position"><b>${html(asset.position)}</b></td>
+    <td class="asset-type-cell" data-label="Type"><span class="asset-type-tag ${typeClass}">${typeLabel}</span><small>${html(asset.dynasty_tier || "—")}</small></td>
+    <td class="score-cell active-score" data-label="Dynasty grade"><strong>${grade(asset.dynasty_grade)}</strong><small>pos ${number(asset.position_grade, 1)}</small></td>
+    <td class="score-cell risk-score" data-label="Value points"><strong>${score(asset.dynasty_value_points)}</strong><small>Y1 ${score(asset.predicted_y1)}</small></td>
+    <td class="score-cell" data-label="Y2 / Y3"><strong>${score(asset.predicted_y2)}</strong><small>Y3 ${score(asset.predicted_y3)}</small></td>
+    ${marketCells}<td class="score-cell ceiling-score" data-label="Live signal"><strong>${liveSignal}</strong><small>${liveContext}</small></td>
   </tr>`;
 }
 
@@ -998,7 +998,7 @@ function renderManager(payload) {
   syncManagerControls();
   saveManagerState();
   $("#manager-league-status").textContent = (payload.league?.rostered_assets || 0) + " assets assigned across " + (payload.league?.teams || 0) + " teams · " + (payload.league?.universe_assets || 0) + " model assets available" + (payload.warnings?.length ? " · " + payload.warnings.length + " data warning" + (payload.warnings.length === 1 ? "" : "s") : "");
-  $("#manager-hero").innerHTML = "<div><span class=\"eyebrow\">" + html(state.managerTeamName || "MY DYNASTY TEAM") + " / DIAGNOSIS</span><h2>" + html(phaseLabel) + "</h2><p>" + html(reason) + "</p></div><div class=\"manager-hero-side\"><span>Y1 STARTER INDEX</span><strong>" + score(y1.score) + "</strong><span class=\"manager-phase " + html(phase) + "\">" + html(phase) + "</span></div>";
+  $("#manager-hero").innerHTML = "<div><span class=\"eyebrow\">" + html(state.managerTeamName || "MY DYNASTY TEAM") + "</span><h2>" + html(phaseLabel) + "</h2><p>" + html(reason) + "</p></div><div class=\"manager-hero-side\"><span>Y1 STARTER INDEX</span><strong>" + score(y1.score) + "</strong><span class=\"manager-phase " + html(phase) + "\">" + html(phase) + "</span></div>";
   const metrics = [
     ["ROSTER SIZE", team.roster_size || 0, "selected assets", ""],
     ["Y1 STARTERS", score(y1.score), "projected full PPR", "active-metric"],
@@ -1111,7 +1111,7 @@ async function loadManager(options = {}) {
   const requestId = ++state.activeRequest;
   syncManagerControls();
   if (!background) {
-    $("#manager-hero").innerHTML = "<div><span class=\"eyebrow\">TEAM STATE / DIAGNOSIS</span><h2>Reading your room…</h2><p>Combining roster assets, future value, age, and lineup coverage.</p></div>";
+    $("#manager-hero").innerHTML = "<div><span class=\"eyebrow\">TEAM</span><h2>Loading team</h2><p>Updating roster and lineup data.</p></div>";
   }
   const leaguePayload = {
     ...state.managerLeague,
@@ -1268,7 +1268,7 @@ async function importManagerJSON(file) {
 
 function archiveRow(player) {
   const nfl = numeric(player.fantasy_points_full_ppr);
-  return `<tr class="archive-row" data-player-id="${html(player.player_id)}" tabindex="0"><td class="archive-player"><strong>${html(player.athlete_name)}</strong><small>${html(player.school || "Unknown school")} · ${html(player.position)}</small></td><td>${number(player.season)}</td><td>${number(player.career_seasons)}</td><td>${number(player.career_games)}</td><td>${compact(player.career_college_yards, 0)}</td><td class="${nfl === null ? "" : "nfl-linked"}"><strong>${nfl === null ? "COLLEGE ONLY" : `${number(nfl, 1)} PPR`}</strong></td></tr>`;
+  return `<tr class="archive-row" data-player-id="${html(player.player_id)}" tabindex="0"><td class="archive-player" data-label="Player"><strong>${html(player.athlete_name)}</strong><small>${html(player.school || "Unknown school")} · ${html(player.position)}</small></td><td data-label="Last season">${number(player.season)}</td><td data-label="College seasons">${number(player.career_seasons)}</td><td data-label="College games">${number(player.career_games)}</td><td data-label="Primary yards">${compact(player.career_college_yards, 0)}</td><td class="${nfl === null ? "" : "nfl-linked"}" data-label="NFL outcome"><strong>${nfl === null ? "COLLEGE ONLY" : `${number(nfl, 1)} PPR`}</strong></td></tr>`;
 }
 
 async function loadHistory() {
@@ -1312,12 +1312,15 @@ function horizonRows(model, prospect) {
 function modelBlock(model, prospect) {
   const value = (key) => model[key] ?? prospect[key];
   const rolling = Boolean(prospect.is_snapshot_model || model.is_snapshot_model);
-  const entryLabel = rolling ? "3YR ENTRY" : "Y1 ENTRY";
-  const entryProbability = rolling ? value("probability_hgb_hurdle_entry_3yr") : value("probability_post_draft_entry_y1") ?? value("probability_draft_adjusted_entry_y1") ?? value("probability_profile_adjusted_entry_y1") ?? value("probability_hgb_hurdle_entry_y1");
-  return `<section class="profile-section"><div class="profile-section-head"><div><span class="eyebrow">${rolling ? "ROLLING SNAPSHOT MODEL" : "V5 MODEL PAYLOAD"}</span><h3>${rolling ? "Independent stage-specific forecast" : "Five views, one player"}</h3></div><span class="profile-section-tag">${html(modelLabel(value("primary_board_model")))}</span></div>
-    <div class="model-kpi-grid"><div class="model-kpi active"><span>ACTIVE GRADE</span><strong>${grade(value("fantasy_grade_active"))}</strong><small>conditional productive percentile</small></div><div class="model-kpi risk"><span>${rolling ? "RISK-ADJ 3YR" : value("post_draft_status") === "capital_available" ? "POST-DRAFT 3YR" : "DRAFT-ADJ 3YR"}</span><strong>${score(value("predicted_post_draft_3yr") ?? value("risk_adjusted_score_3yr"))}</strong><small>${value("post_draft_status") === "capital_available" ? `round ${number(value("draft_round"))} · pick ${number(value("draft_pick"))}` : rolling ? "independent expected value" : "draft-aware expected value"}</small></div><div class="model-kpi ceiling"><span>CEILING GRADE</span><strong>${grade(value("fantasy_grade_ceiling"))}</strong><small>quantile upper-tail reference</small></div><div class="model-kpi entry"><span>${entryLabel}</span><strong>${percent(entryProbability)}</strong><small>${rolling ? "any NFL games within three seasons" : `draft ${percent(value("probability_hgb_drafted"))} · ${html(value("uncertainty_band") || "Unknown")} uncertainty`}</small></div></div>
+  const diagnostics = [
+    ["ROLE", html(value("role_archetype") || "—"), `${number(value("role_support_n"))} historical comps`],
+    ["PROFILE", html(value("profile_cluster") || "—"), `${number(value("profile_support_n"))} comps · prior ${percent(value("profile_prior_entry_y1"))}`],
+    ["CALIBRATION", value("calibration_bound_flag") ? `bounded / ${number(value("calibration_extrapolation_ratio"), 1)}×` : "within support", `distance ${number(value("profile_min_distance"), 2)}`],
+    ["BODY / AGE", `${number(value("height_in"))} in · ${number(value("weight_lbs"))} lb`, `${number(value("model_age_at_final"), 1)}${value("age_at_final_imputed_flag") ? " est" : ""} at final snapshot`],
+  ].map(([label, primary, detail]) => `<div class="diagnostic-cell"><span>${label}</span><strong>${primary}</strong><small>${detail}</small></div>`).join("");
+  return `<section id="profile-model" class="profile-section profile-model-section"><div class="profile-section-head"><div><span class="eyebrow">${rolling ? "ROLLING SNAPSHOT" : "MODEL OUTPUT"}</span><h3>${rolling ? "Stage output" : "Model output"}</h3></div><span class="profile-section-tag">${html(modelLabel(value("primary_board_model")))}</span></div>
     <table class="model-table"><thead><tr><th>HORIZON</th><th>ACTIVE PPR</th><th>RISK-ADJ PPR</th><th>CEILING PPR</th><th>ENTRY</th><th>${rolling ? "USEFUL / 3YR" : "USEFUL / ACTIVE"}</th></tr></thead><tbody>${horizonRows(model, prospect)}</tbody></table>
-    <div class="diagnostic-grid"><div class="diagnostic-cell"><span>BOARD SIGNAL</span><strong>${html(value("board_signal") || "—")}</strong></div><div class="diagnostic-cell"><span>DEFAULT RANK</span><strong>${value("board_rank") ? `#${number(value("board_rank"))}` : "Not board-ranked"}</strong></div><div class="diagnostic-cell"><span>ACTIVE RANK</span><strong>${value("active_rank") ? `#${number(value("active_rank"))}` : "—"}</strong></div><div class="diagnostic-cell"><span>ROLE</span><strong>${html(value("role_archetype") || "—")}</strong></div><div class="diagnostic-cell"><span>ROLE SUPPORT</span><strong>${number(value("role_support_n"))} comps</strong></div><div class="diagnostic-cell"><span>PROFILE</span><strong>${html(value("profile_cluster") || "—")} / ${number(value("profile_support_n"))}</strong></div><div class="diagnostic-cell"><span>PROFILE ENTRY PRIOR</span><strong>${percent(value("profile_prior_entry_y1"))} / ${number(value("profile_prior_support_n"))} comps</strong></div><div class="diagnostic-cell"><span>DRAFT PROBABILITY</span><strong>${percent(value("probability_hgb_drafted"))}</strong></div><div class="diagnostic-cell"><span>PROFILE DISTANCE</span><strong>${number(value("profile_min_distance"), 2)}</strong></div><div class="diagnostic-cell"><span>AGE-ADJ PRODUCTION</span><strong>${number(value("age_adjusted_final_fp_rate"), 1)} final · ${number(value("age_adjusted_early_fp_rate"), 1)} early</strong></div><div class="diagnostic-cell"><span>CALIBRATION AUDIT</span><strong>${value("calibration_bound_flag") ? `bounded / ${number(value("calibration_extrapolation_ratio"), 1)}×` : "within support"}</strong></div><div class="diagnostic-cell"><span>BODY / AGE</span><strong>${number(value("height_in"))} in · ${number(value("weight_lbs"))} lb · ${number(value("model_age_at_final"), 1)}${value("age_at_final_imputed_flag") ? " est" : ""}</strong></div></div>
+    <div class="diagnostic-grid">${diagnostics}</div>
   </section>`;
 }
 
@@ -1325,37 +1328,6 @@ function rollingShareMetric(prospect) {
   if (prospect.position === "QB") return [prospect.current_pass_yard_share, "pass-yard share"];
   if (prospect.position === "RB") return [prospect.current_rush_yard_share, "rush-yard share"];
   return [prospect.current_receiving_yard_share, "receiving-yard share"];
-}
-
-function rollingEfficiencyMetric(prospect) {
-  if (prospect.position === "QB") return [prospect.current_yards_per_attempt, "Y/A"];
-  if (prospect.position === "RB") return [prospect.current_yards_per_carry, "Y/C"];
-  return [prospect.current_yards_per_target, "Y/T"];
-}
-
-function rollingScoutingReport(prospect, model) {
-  const value = (key) => model[key] ?? prospect[key];
-  const [share, shareLabel] = rollingShareMetric(prospect);
-  const epa = value("current_position_epa_per_play");
-  const explosive = value("current_explosive_rate");
-  const denominator = value("current_explosive_denominator");
-  const entry = value("probability_hgb_hurdle_entry_3yr");
-  const strengths = [
-    `${number(value("current_fp_per_game"), 1)} current college FP/G on ${number(value("current_opportunity_per_game"), 1)} opportunities per game.`,
-    `${number(epa, 2)} position-native EPA/play with ${percent(explosive)} explosive rate (${number(value("current_explosive_plays"))}/${number(denominator)} native plays).`,
-    `${percent(share)} ${shareLabel} and ${percent(value("current_team_opportunity_share"))} of team opportunity in the current snapshot.`,
-    `${percent(entry)} modeled three-year NFL-entry probability with ${number(value("predicted_snapshot_expected_ppg_3yr"), 1)} expected PPG after entry adjustment.`,
-  ].filter((line) => !line.includes("—"));
-  const risks = [];
-  if (numeric(denominator) !== null && numeric(denominator) < 100) risks.push(`Small advanced sample: ${number(denominator)} native plays. Use rate metrics cautiously.`);
-  if (value("stage_model_fallback")) risks.push("Stage-specific model fallback is active; the forecast is shrunk toward the historical stage cohort.");
-  if (value("shallow_history_flag") || prospect.shallow_history_flag) risks.push("Shallow college history reduces the amount of player-specific evidence.");
-  if (value("profile_ood_flag") || prospect.profile_ood_flag) risks.push("Profile is outside the strongest historical comparison support.");
-  if (value("role_ood_flag") || prospect.role_ood_flag) risks.push("Role shape is unusual relative to the historical role library.");
-  if (value("team_fpi_missing")) risks.push("Team-strength context is incomplete for this snapshot.");
-  if (numeric(value("experience_gap")) !== null && numeric(value("experience_gap")) > 0) risks.push(`${number(value("experience_gap"), 1)} season experience gap between roster history and observed production.`);
-  if (!risks.length) risks.push("No major model-data warning is active in the current snapshot.");
-  return `<section class="profile-section scouting-report"><div class="profile-section-head"><div><span class="eyebrow">MODEL READ / SCOUTING REPORT</span><h3>What the snapshot says</h3></div><span class="profile-section-tag">NOT FILM EVALUATION</span></div><p class="profile-summary-note">A compact interpretation of the rolling snapshot. Rates are position-native and should be read with the displayed volume and context.</p><div class="scouting-columns"><div><span class="eyebrow">PRODUCTION / TRANSLATION</span><ul class="scouting-list positive">${strengths.map((line) => `<li>${html(line)}</li>`).join("")}</ul></div><div><span class="eyebrow">RISK / CONTEXT</span><ul class="scouting-list caution">${risks.map((line) => `<li>${html(line)}</li>`).join("")}</ul></div></div></section>`;
 }
 
 function wrSidecarBlock(sidecar) {
@@ -1367,42 +1339,49 @@ function wrSidecarBlock(sidecar) {
     const playerValue = sidecar[key];
     const clusterValue = cluster[`mean_${key}`];
     if (numeric(playerValue) === null && numeric(clusterValue) === null) return "";
-    return `<div class="wr-sidecar-compare"><span>${html(label)}</span><strong>${formatter(playerValue)}</strong><small>archetype ${formatter(clusterValue)}</small></div>`;
+    return `<div class="wr-sidecar-compare"><span>${html(label)}</span><strong>${formatter(playerValue)}</strong><small>profile avg ${formatter(clusterValue)}</small></div>`;
   };
   const memberships = Array.isArray(sidecar.cluster_probabilities) ? sidecar.cluster_probabilities : [];
-  const membershipMarkup = memberships.length ? `<div class="wr-membership"><div class="wr-membership-head"><span>PROFILE MEMBERSHIP</span><span>GMM PROBABILITY</span></div>${memberships.map((profile) => { const probability = Number(profile.probability) || 0; const width = Math.max(0, Math.min(100, probability * 100)); return `<div class="wr-membership-row"><strong>${html(profile.label || `WR profile ${Number(profile.cluster_id) + 1}`)}</strong><div class="wr-membership-track"><i style="width:${width.toFixed(2)}%"></i></div><span>${percent(probability)}</span></div>`; }).join("")}</div>` : "";
-  const historicalComps = Array.isArray(sidecar.historical_comps) ? sidecar.historical_comps : [];
-  const historicalCompsMarkup = historicalComps.length ? `<div class="wr-historical-comps"><div class="wr-historical-comps-head"><span>HISTORICAL PLAYER COMPS</span><small>closest standardized WR profiles · first 3yr outcomes</small></div><div class="wr-comp-table"><div class="wr-comp-table-head"><span>PLAYER / CLASS</span><span>PROFILE</span><span>DISTANCE</span><span>3YR PPR</span><span>RESULT</span></div>${historicalComps.map((comp) => `<div class="wr-comp-row"><div><strong>${html(comp.athlete_name || "Unknown player")}</strong><small>${number(comp.class_season)} class</small></div><span>${html(comp.cluster_label || "—")}</span><span>${number(comp.similarity_distance, 2)}</span><span>${number(comp.future_3yr_ppr, 0)} <small>${number(comp.future_3yr_ppg, 1)} PPG</small></span><strong class="${comp.outcome_label === "Useful" ? "useful" : "not-useful"}">${html(comp.outcome_label || "—")}</strong></div>`).join("")}</div></div>` : "";
+  const membershipMarkup = memberships.length ? `<div class="wr-membership"><div class="wr-membership-head"><span>PROFILE</span><span>PROBABILITY</span></div>${memberships.map((profile) => { const probability = Number(profile.probability) || 0; const width = Math.max(0, Math.min(100, probability * 100)); return `<div class="wr-membership-row"><strong>${html(profile.label || `WR profile ${Number(profile.cluster_id) + 1}`)}</strong><div class="wr-membership-track"><i style="width:${width.toFixed(2)}%"></i></div><span>${percent(probability)}</span></div>`; }).join("")}</div>` : "";
   const warning = sidecar.sample_flag === "small sample" ? " · small current sample" : "";
   const metrics = sidecar.sidecar_metrics || {};
-  return `<section class="profile-section wr-sidecar-section"><div class="profile-section-head"><div><span class="eyebrow">WR PLAYSTYLE SIDECAR</span><h3>${html(sidecar.wr_cluster_label || "WR cluster projection")}</h3></div><span class="profile-section-tag">GMM / NOT PRIMARY MODEL</span></div><p class="profile-summary-note">Role-blended projection across Gaussian mixture memberships, based on body, workload, efficiency, market share, and explosive-play traits. The named profile is the highest-probability role; outcomes below blend all roles by membership probability.</p><div class="wr-sidecar-kpis"><div><span>3YR ENTRY · BLENDED</span><strong>${percent(sidecar.wr_role_blended_entry_rate)}</strong><small>${number(sidecar.wr_role_blended_outcome_n)} historical outcomes</small></div><div><span>3YR USEFUL · BLENDED</span><strong>${percent(sidecar.wr_role_blended_useful_rate)}</strong><small>${number(sidecar.wr_role_blended_useful_lift, 2)}× global rate</small></div><div><span>NOT USEFUL · BLENDED</span><strong>${percent(sidecar.wr_role_blended_failure_rate)}</strong><small>role-weighted failure rate</small></div><div><span>EXPECTED 3YR PPR · BLENDED</span><strong>${number(sidecar.wr_role_blended_expected_3yr_ppr, 0)}</strong><small>${number(sidecar.wr_role_blended_expected_3yr_ppg, 1)} PPG</small></div></div><div class="wr-sidecar-meta"><span>TOP ROLE SUPPORT ${number(sidecar.wr_cluster_support_n)} profiles</span><span>GMM ${number(metrics.selected_cluster_count || metrics.cluster_count)} PROFILES · SILHOUETTE ${number(metrics.selected_silhouette_score, 2)}</span><span>MAX MEMBERSHIP ${percent(sidecar.wr_cluster_membership_max)}</span><span>MEMBERSHIP UNCERTAINTY ${percent(sidecar.wr_cluster_membership_uncertainty)}${warning}</span></div>${membershipMarkup}<div class="wr-sidecar-table"><div class="wr-sidecar-table-head"><span>HISTORICAL PROFILE COMP</span><span>PLAYER</span><span>ARCHETYPE AVG</span></div>${comparison("Height", "height_in")} ${comparison("Weight", "weight_lbs")} ${comparison("Targets / game", "current_targets_per_game")} ${comparison("Yards / reception", "current_yards_per_reception")} ${comparison("Yards / target", "current_yards_per_target")} ${comparison("Receiving EPA / play", "current_receiving_epa_per_play", "epa")} ${comparison("Catch rate", "current_catch_rate", "percent")} ${comparison("Explosive rate", "current_explosive_rate", "percent")} ${comparison("Target share", "current_target_share", "percent")} ${comparison("Receiving yard share", "current_receiving_yard_share", "percent")}</div>${historicalCompsMarkup}</section>`;
+  return `<section id="profile-wr" class="profile-section wr-sidecar-section"><div class="profile-section-head"><div><span class="eyebrow">WR PROFILE</span><h3>${html(sidecar.wr_cluster_label || "WR profile")}</h3></div><span class="profile-section-tag">SECONDARY MODEL</span></div><p class="profile-summary-note">Historical outcomes for this profile, followed by the player’s distance from its average. NFL-entry comps are shown once in the shared comps section.</p><div class="wr-sidecar-kpis"><div><span>PROFILE ENTRY</span><strong>${percent(sidecar.wr_role_blended_entry_rate)}</strong><small>${number(sidecar.wr_role_blended_outcome_n)} historical outcomes</small></div><div><span>PROFILE USEFUL</span><strong>${percent(sidecar.wr_role_blended_useful_rate)}</strong><small>${number(sidecar.wr_role_blended_useful_lift, 2)}× average</small></div><div><span>PROFILE FAILURE</span><strong>${percent(sidecar.wr_role_blended_failure_rate)}</strong><small>historical rate</small></div><div><span>PROFILE 3YR PPR</span><strong>${number(sidecar.wr_role_blended_expected_3yr_ppr, 0)}</strong><small>${number(sidecar.wr_role_blended_expected_3yr_ppg, 1)} PPG average</small></div></div><div class="wr-sidecar-meta"><span>SUPPORT ${number(sidecar.wr_cluster_support_n)}</span><span>${number(metrics.selected_cluster_count || metrics.cluster_count)} PROFILES · SILHOUETTE ${number(metrics.selected_silhouette_score, 2)}</span><span>MAX ${percent(sidecar.wr_cluster_membership_max)}</span><span>UNCERTAINTY ${percent(sidecar.wr_cluster_membership_uncertainty)}${warning}</span></div>${membershipMarkup}<div class="wr-sidecar-table"><div class="wr-sidecar-table-head"><span>MEASURE</span><span>PLAYER</span><span>PROFILE AVG</span></div>${comparison("Height", "height_in")} ${comparison("Weight", "weight_lbs")} ${comparison("Targets / game", "current_targets_per_game")} ${comparison("Yards / reception", "current_yards_per_reception")} ${comparison("Yards / target", "current_yards_per_target")} ${comparison("Receiving EPA / play", "current_receiving_epa_per_play", "epa")} ${comparison("Catch rate", "current_catch_rate", "percent")} ${comparison("Explosive rate", "current_explosive_rate", "percent")} ${comparison("Target share", "current_target_share", "percent")} ${comparison("Receiving yard share", "current_receiving_yard_share", "percent")}</div></section>`;
 }
 
-function snapshotHistoryRow(row, position) {
-  const [share, shareLabel] = position === "QB" ? [row.current_pass_yard_share, "pass"] : position === "RB" ? [row.current_rush_yard_share, "rush"] : [row.current_receiving_yard_share, "rec"];
-  const stage = row.snapshot_label || (row.model_stage ? `YEAR ${number(row.model_stage)}` : "SNAPSHOT");
-  return `<div class="snapshot-history-row"><div><strong>${number(row.season)}</strong><small>${html(row.school || "Unknown school")} · ${html(stage)}</small></div><span>${number(row.current_games)}</span><strong>${number(row.current_fp_per_game, 1)}</strong><span>${number(row.current_opportunity_per_game, 1)}</span><span>${number(row.current_position_epa_per_play, 2)}</span><span>${percent(row.current_explosive_rate)} <small>${number(row.current_explosive_plays)}/${number(row.current_explosive_denominator)}</small></span><span>${percent(share)} <small>${shareLabel}</small></span><span>${grade(row.fantasy_grade_active)}</span><span>${percent(row.probability_hgb_hurdle_entry_3yr)}</span></div>`;
+function rollingGradeContext(prospect, model) {
+  const value = (key) => model[key] ?? prospect[key];
+  const stage = value("college_year") || value("model_stage");
+  const reference = value("grade_reference") || "position-stage cohort";
+  const entry = value("probability_hgb_hurdle_entry_3yr");
+  return `<div class="snapshot-grade-context"><div class="snapshot-grade-primary"><span>ROLLING SNAPSHOT GRADE</span><strong>${grade(value("fantasy_grade_active"))}<small>/ 100</small></strong><em>${html(value("board_signal") || "current model output")}</em></div><div><span>STAGE</span><strong>${stage ? `YEAR ${number(stage)}` : "—"}</strong><small>position-stage snapshot</small></div><div><span>GRADE REFERENCE</span><strong>${html(String(reference).split(";")[0])}</strong><small>position and stage adjusted</small></div><div><span>CONFIDENCE / ENTRY</span><strong>${percent(value("confidence_factor"))} / ${percent(entry)}</strong><small>${number(value("stage_observed_rows"))} stage rows · ${number(value("predicted_snapshot_expected_ppg_3yr"), 1)} expected PPG</small></div></div>`;
 }
 
-function rollingSnapshotProfile(prospect, model, history) {
+function rollingSnapshotProfile(prospect, model) {
   const value = (key) => model[key] ?? prospect[key];
   const [share, shareLabel] = rollingShareMetric(prospect);
-  const [efficiency, efficiencyLabel] = rollingEfficiencyMetric(prospect);
-  const currentSeason = value("snapshot_season") || value("season") || prospect.snapshot_season;
   const snapshotLabel = value("snapshot_label") || prospect.snapshot_label || "Latest available snapshot";
-  const snapshotRows = (history || []).length ? history.map((row) => snapshotHistoryRow(row, prospect.position)).join("") : `<p class="quiet-copy">No rolling snapshot history is available for this player.</p>`;
-  return `<section class="profile-section rolling-snapshot-profile"><div class="profile-section-head"><div><span class="eyebrow">INDEPENDENT ROLLING SNAPSHOT</span><h3>Current scouting card</h3></div><span class="profile-section-tag">${html(snapshotLabel)}</span></div><div class="snapshot-kpi-grid"><div class="snapshot-kpi"><span>SNAPSHOT</span><strong>${number(currentSeason)}</strong><small>${html(snapshotLabel)}</small></div><div class="snapshot-kpi production"><span>COLLEGE FP / G</span><strong>${number(value("current_fp_per_game"), 1)}</strong><small>${number(value("current_games"))} games · ${number(value("career_fp_per_game"), 1)} career</small></div><div class="snapshot-kpi"><span>OPPORTUNITY / G</span><strong>${number(value("current_opportunity_per_game"), 1)}</strong><small>${number(value("current_opportunity"))} current opportunities</small></div><div class="snapshot-kpi advanced"><span>EPA / PLAY</span><strong>${number(value("current_position_epa_per_play"), 2)}</strong><small>${html(prospect.position)} position-native</small></div><div class="snapshot-kpi advanced"><span>EXPLOSIVE RATE</span><strong>${percent(value("current_explosive_rate"))}</strong><small>${number(value("current_explosive_plays"))}/${number(value("current_explosive_denominator"))} native plays</small></div><div class="snapshot-kpi"><span>ROLE SHARE</span><strong>${percent(share)}</strong><small>${html(shareLabel)} · ${percent(value("current_team_opportunity_share"))} team opp</small></div></div><div class="snapshot-detail-grid"><div><span class="eyebrow">POSITION EFFICIENCY</span><strong>${number(efficiency, 1)} ${efficiencyLabel}</strong><small>${number(value("current_adj_epa_per_opportunity"), 2)} adjusted EPA / opportunity</small></div><div><span class="eyebrow">TEAM ENVIRONMENT</span><strong>FPI ${number(value("team_fpi"), 1)}</strong><small>${number(value("team_epa_offense"), 1)} offensive EPA · ${percent(value("team_pass_rate"))} pass rate</small></div><div><span class="eyebrow">RECRUITING</span><strong>${number(value("recruiting_stars"), 1)} stars</strong><small>composite ${number(value("recruiting_composite"), 1)} · national #${number(value("recruiting_national_rank"))}</small></div><div><span class="eyebrow">MODEL SUPPORT</span><strong>${number(value("stage_observed_rows"))} stage rows</strong><small>${percent(value("confidence_factor"))} confidence · ${value("stage_model_fallback") ? "fallback active" : "stage fit"}</small></div></div></section><section class="profile-section snapshot-history-section"><div class="profile-section-head"><div><span class="eyebrow">SNAPSHOT HISTORY</span><h3>How the profile developed</h3></div><span class="profile-section-tag">${history.length} OBSERVED SNAPSHOTS</span></div><div class="snapshot-history-table"><div class="snapshot-history-head"><span>SEASON / SCHOOL</span><span>G</span><span>FP/G</span><span>OPP/G</span><span>EPA/PLAY</span><span>EXPLOSIVE</span><span>SHARE</span><span>GRADE</span><span>ENTRY</span></div>${snapshotRows}</div></section>`;
+  const collegeGames = value("current_games");
+  const careerFp = value("career_fp_per_game");
+  return `<section id="profile-snapshot" class="profile-section rolling-snapshot-profile"><div class="profile-section-head"><div><span class="eyebrow">ROLLING SNAPSHOT</span><h3>Current snapshot</h3></div><span class="profile-section-tag">${html(snapshotLabel)}</span></div>${rollingGradeContext(prospect, model)}<div class="snapshot-kpi-grid"><div class="snapshot-kpi production"><span>COLLEGE FP / G</span><strong>${number(value("current_fp_per_game"), 1)}</strong><small>${number(careerFp, 1)} career average · ${number(collegeGames)} games</small></div><div class="snapshot-kpi"><span>OPPORTUNITY / G</span><strong>${number(value("current_opportunity_per_game"), 1)}</strong><small>${number(value("current_opportunity"))} current opportunities</small></div><div class="snapshot-kpi advanced"><span>EPA / PLAY</span><strong>${number(value("current_position_epa_per_play"), 2)}</strong><small>${html(prospect.position)} position-native</small></div><div class="snapshot-kpi advanced"><span>EXPLOSIVE RATE</span><strong>${percent(value("current_explosive_rate"))}</strong><small>${number(value("current_explosive_plays"))}/${number(value("current_explosive_denominator"))} native plays</small></div><div class="snapshot-kpi"><span>TEAM YARD SHARE</span><strong>${percent(share)}</strong><small>${html(shareLabel)} · ${percent(value("current_team_opportunity_share"))} team opp</small></div></div><div class="snapshot-detail-grid"><div><span class="eyebrow">TEAM ENVIRONMENT</span><strong>FPI ${number(value("team_fpi"), 1)}</strong><small>${number(value("team_epa_offense"), 1)} offensive EPA · ${percent(value("team_pass_rate"))} pass rate</small></div><div><span class="eyebrow">RECRUITING</span><strong>${number(value("recruiting_stars"), 1)} stars</strong><small>composite ${number(value("recruiting_composite"), 1)} · national #${number(value("recruiting_national_rank"))}</small></div></div></section>`;
 }
 
 function collegeRow(row, position) {
-  const primary = position === "QB" ? row.pass_yards : position === "RB" ? row.rush_yards : row.receiving_yards;
-  const touchdowns = position === "QB" ? row.pass_touchdowns : position === "RB" ? row.rush_touchdowns : row.receiving_touchdowns;
-  const label = position === "QB" ? "pass yds" : position === "RB" ? "rush yds" : "rec yds";
-  return `<div class="timeline-row"><div><strong>${number(row.season)}</strong><small>${html(row.school || "Unknown school")}</small></div><span>${number(row.games)}</span><strong>${compact(primary, 1)} <small>${label}</small></strong><span>${number(touchdowns)}</span><span>${row.yards_per_attempt_adj !== null && row.yards_per_attempt_adj !== undefined ? `${number(row.yards_per_attempt_adj, 1)} Y/A` : row.yards_per_target_adj !== null && row.yards_per_target_adj !== undefined ? `${number(row.yards_per_target_adj, 1)} Y/T` : "—"}</span></div>`;
+  const share = position === "QB" ? row.pass_yard_share : position === "RB" ? row.rush_yard_share : row.receiving_yard_share;
+  const shareLabel = position === "QB" ? "pass yards" : position === "RB" ? "rush yards" : "receiving yards";
+  return `<tr class="season-stat-row"><th scope="row"><strong>${number(row.season)}</strong><small>${html(row.school || "Unknown school")}</small></th><td>${number(row.games)}</td><td class="native-yard-share-cell"><strong>${percent(share)}</strong><small>${shareLabel}</small></td><td>${number(row.pass_attempts)}</td><td>${number(row.pass_yards)}</td><td>${number(row.pass_touchdowns)}</td><td>${number(row.interceptions)}</td><td>${number(row.yards_per_attempt, 1)}<small>${number(row.yards_per_attempt_adj, 1)} adj</small></td><td>${number(row.pass_epa_per_attempt_adj, 2)}</td><td>${number(row.rush_attempts)}</td><td>${number(row.rush_yards)}</td><td>${number(row.rush_touchdowns)}</td><td>${number(row.yards_per_carry, 1)}<small>${number(row.yards_per_carry_adj, 1)} adj</small></td><td>${number(row.rush_epa_per_carry_adj, 2)}</td><td>${number(row.targets)}</td><td>${number(row.receptions)}</td><td>${number(row.receiving_yards)}</td><td>${number(row.receiving_touchdowns)}</td><td>${number(row.yards_per_target, 1)}<small>${number(row.yards_per_target_adj, 1)} adj</small></td><td>${number(row.receiving_epa_per_target_adj, 2)}</td></tr>`;
 }
 
 function nflRow(row) {
   return `<div class="nfl-row"><div><strong>${number(row.nfl_season)}</strong><small>${html(row.nfl_teams || "—")}</small></div><span>${number(row.games_played_est)}</span><strong>${number(row.fantasy_points_non_ppr, 1)}</strong><strong>${number(row.fantasy_points_half_ppr, 1)}</strong><strong class="full-ppr">${number(row.fantasy_points_full_ppr, 1)}</strong></div>`;
+}
+
+function nflCompBlock(comps, meta = {}) {
+  const rows = Array.isArray(comps) ? comps : [];
+  const stage = typeof meta.comparison_stage === "number" ? `YEAR ${meta.comparison_stage} ALIGNED` : "ALL COMPLETED STAGES";
+  const table = rows.length
+    ? `<div class="nfl-comp-table"><div class="nfl-comp-head"><span>PLAYER / SCHOOL</span><span>CLASS / SNAPSHOT</span><span>MATCH</span><span>NFL ENTRY</span><span>Y1 PPR</span><span>3YR PPG</span></div>${rows.map((comp) => { const draft = numeric(comp.draft_round) ? `R${number(comp.draft_round)} · P${number(comp.draft_pick)}` : "linked entry"; return `<div class="nfl-comp-row"><div><strong>${html(comp.athlete_name || "Unknown player")}</strong><small>${html(comp.school || "Unknown school")} · ${html(comp.position || "—")}</small></div><div><strong>${number(comp.class_season)}</strong><small>snapshot ${number(comp.snapshot_season)} · year ${number(comp.college_year)}</small></div><span>${number(comp.similarity_distance, 2)} dist.</span><span class="comp-entry"><strong>YES</strong><small>${html(draft)}</small></span><span>${number(comp.nfl_points_y1, 1)}</span><span class="comp-outcome">${number(comp.future_3yr_ppg, 1)}</span></div>`; }).join("")}</div>`
+    : `<div class="no-comps"><strong>No completed NFL comps available.</strong><p>The comparison library needs same-position historical snapshots with an observed three-year NFL entry outcome.</p></div>`;
+  return `<section id="profile-comps" class="profile-section profile-comps-section"><div class="profile-section-head"><div><span class="eyebrow">HISTORICAL COMPS</span><h3>Players who reached the NFL</h3></div><span class="profile-section-tag">${rows.length} MATCHES</span></div><p class="profile-summary-note">Same-position snapshots matched on production, role, efficiency, body, and team context. ${number(meta.eligible_rows)} completed NFL rows in the comparison pool · ${stage}.</p>${table}</section>`;
 }
 
 function renderProfile(payload, prospectMode = false) {
@@ -1419,11 +1398,8 @@ function renderProfile(payload, prospectMode = false) {
   const career = profile.career || {};
   const flags = [prospect.role_ood_flag ? "ROLE OOD" : "", prospect.profile_ood_flag ? "PROFILE OOD" : "", prospect.shallow_history_flag ? "SHALLOW HISTORY" : "", prospect.draft_eligibility_source === "college_timeline" ? "TIMELINE ELIGIBLE" : ""].filter(Boolean);
   const featureGroups = [
-    { title: "Volume", keys: ["final_games", "final_pass_attempts", "final_rush_attempts", "final_targets", "final_receptions"] },
-    { title: "Production", keys: ["final_pass_yards", "final_rush_yards", "final_receiving_yards", "final_pass_touchdowns", "final_rush_touchdowns", "final_receiving_touchdowns"] },
     { title: "Adjusted efficiency", keys: ["final_pass_yards_per_attempt_adj", "final_rush_yards_per_carry_adj", "final_receiving_yards_per_target_adj", "final_pass_epa_per_attempt_adj", "final_rush_epa_per_carry_adj", "final_receiving_epa_per_target_adj"] },
     { title: "Role / environment", keys: ["final_target_share", "final_pass_attempt_share", "final_rush_role_share", "final_receive_role_share", "final_strength_coverage", "final_opponent_fpi_mean"] },
-    { title: "Market share / team context", keys: ["final_pass_attempt_share", "final_pass_yard_share", "final_pass_touchdown_share", "final_target_share", "final_receiving_yard_share", "final_receiving_touchdown_share", "final_rush_yard_share", "final_rush_touchdown_share", "final_team_pass_yards", "final_team_receiving_yards", "final_team_pass_touchdowns", "final_team_receiving_touchdowns", "career_pass_yard_share", "career_receiving_yard_share", "last_two_pass_yard_share", "last_two_receiving_yard_share", "final_pass_yard_share_change", "final_receiving_yard_share_change"] },
     { title: "Consistency / ceiling", keys: ["final_college_fp_game_median_adj", "final_college_fp_game_p75_adj", "final_college_fp_game_max_adj", "final_college_fp_game_cv_adj", "final_college_fp_positive_game_rate_adj", "final_college_fp_10_plus_game_rate_adj", "final_usage_10_plus_game_rate"] },
     { title: "Trajectory / physical", keys: ["peak_college_fp_full_ppr_per_game", "last_two_college_fp_full_ppr_per_game", "final_vs_peak_college_fp_per_game", "final_late_season_fp_change_adj", "height_in", "weight_lbs", "age_at_final"] },
     { title: "Age-adjusted trajectory", keys: ["model_age_at_final", "first_college_age_est", "peak_college_age_est", "early_college_fp_per_game", "college_fp_rate_slope", "age_adjusted_early_fp_rate", "age_adjusted_final_fp_rate", "age_adjusted_peak_fp_rate", "age_adjusted_last_two_fp_rate"] },
@@ -1434,17 +1410,34 @@ function renderProfile(payload, prospectMode = false) {
     return cells ? `<div class="feature-group"><span class="eyebrow">${group.title}</span><div class="feature-grid">${cells}</div></div>` : "";
   }).join("");
   const rolling = prospectMode && Boolean(prospect.is_snapshot_model || model.is_snapshot_model || payload.pipeline === "rolling");
-  const rollingMarkup = rolling ? `${wrSidecarBlock(payload.wr_sidecar)}${rollingScoutingReport(prospect, model)}${rollingSnapshotProfile(prospect, model, payload.snapshot_history || [])}` : "";
+  const rollingMarkup = rolling ? `${rollingSnapshotProfile(prospect, model)}${wrSidecarBlock(payload.wr_sidecar)}` : "";
   const modelMarkup = prospectMode ? modelBlock(model, prospect) : "";
-  const heroGrade = prospectMode ? `<div class="hero-grade"><span>ACTIVE GRADE</span><strong>${grade(value("fantasy_grade_active"))}</strong></div>` : "";
+  const historicalComps = payload.historical_nfl_comps || profile.historical_nfl_comps || [];
+  const historicalCompMeta = payload.historical_nfl_comp_meta || profile.historical_nfl_comp_meta || {};
+  const compMarkup = prospectMode || historicalComps.length ? nflCompBlock(historicalComps, historicalCompMeta) : "";
+  const heroGrade = prospectMode
+    ? ""
+    : `<div class="hero-grade"><span>LINKED NFL</span><strong>${nflRows.length}</strong><small>${nflRows.length === 1 ? "season" : "seasons"} in archive</small></div>`;
+  const rankValue = prospectMode ? (value("board_rank") ? `#${number(value("board_rank"))}` : "—") : "ARCHIVE";
+  const rankNote = prospectMode ? `${value("active_rank") ? `active #${number(value("active_rank"))}` : "not active-ranked"}` : `${number(career.college_seasons)} college seasons`;
   const profileFlags = flags.length ? `<div class="profile-flags">${flags.map((flag) => `<span>${html(flag)}</span>`).join("")}</div>` : "";
-  $("#detail-content").innerHTML = `<div class="profile-hero"><div class="profile-topline"><span>${html(position)}</span><span>/</span><span>${prospectMode ? `${number(prospect.class_season)} CLASS` : "HISTORICAL"}</span></div><div class="profile-title-row"><div><h2>${html(name)}</h2><p>${html(school)} · ${html(prospect.role_archetype || identity.nfl_position || "college profile")}</p></div>${heroGrade}</div><div class="profile-meta"><span>${prospectMode ? `${number(prospect.college_seasons)} college seasons` : `${number(career.college_seasons)} college seasons`}</span><span>${number(career.games)} college games</span><span>${nflRows.length ? `${nflRows.length} NFL seasons linked` : "No linked NFL production"}</span></div></div>
+  const profileNavLinks = [
+    rolling ? ["Snapshot", "profile-snapshot"] : null,
+    modelMarkup ? ["Model", "profile-model"] : null,
+    payload.wr_sidecar ? ["WR profile", "profile-wr"] : null,
+    ["College", "profile-production"],
+    compMarkup ? ["NFL comps", "profile-comps"] : null,
+    ["Timeline", "profile-timeline"],
+    ["NFL", "profile-nfl"],
+  ].filter(Boolean).map(([label, id]) => `<a href="#${id}">${label}</a>`).join("");
+  $("#detail-content").innerHTML = `<div class="profile-sheet"><header class="profile-hero"><div class="profile-hero-top"><div class="profile-topline"><span>PLAYER FILE</span><span>/</span><span>${html(position)}</span><span>/</span><span>${prospectMode ? `${number(prospect.class_season)} CLASS` : "HISTORICAL"}</span></div><span class="profile-source">${rolling ? "ROLLING SNAPSHOT" : prospectMode ? html(modelLabel(value("primary_board_model"))) : "COLLEGE ARCHIVE"}</span></div><div class="profile-title-row"><div><h2>${html(name)}</h2><p>${html(school)} · ${html(prospect.role_archetype || identity.nfl_position || "college profile")}</p></div><div class="profile-hero-scores">${heroGrade}<div class="profile-rank-block"><span>BOARD RANK</span><strong>${rankValue}</strong><small>${rankNote}</small></div></div></div><div class="profile-meta"><span>${prospectMode ? `${number(prospect.college_seasons)} college seasons` : `${number(career.college_seasons)} college seasons`}</span><span>${number(career.games)} college games</span><span>${nflRows.length ? `${nflRows.length} NFL seasons linked` : "No linked NFL production"}</span></div>${profileFlags}</header><nav class="profile-nav" aria-label="Profile sections"><span>JUMP TO</span>${profileNavLinks}</nav><main class="profile-body">
     ${rollingMarkup}
     ${modelMarkup}
-    <section class="profile-section"><div class="profile-section-head"><div><span class="eyebrow">COLLEGE SIGNAL</span><h3>Production profile</h3></div><span class="profile-section-tag">OPPONENT ADJUSTED</span></div>${featureMarkup || `<p class="quiet-copy">No current model feature payload is available.</p>`}${profileFlags}</section>
-    <section class="profile-section"><div class="profile-section-head"><div><span class="eyebrow">COLLEGE TIMELINE</span><h3>Year by year</h3></div><span class="profile-section-tag">${collegeRows.length} SEASONS</span></div><div class="timeline-head"><span>SEASON / SCHOOL</span><span>GAMES</span><span>PRIMARY OUTPUT</span><span>TD</span><span>EFFICIENCY</span></div>${collegeRows.map((row) => collegeRow(row, position)).join("")}</section>
-    <section class="profile-section"><div class="profile-section-head"><div><span class="eyebrow">NFL TRANSLATION</span><h3>Fantasy production</h3></div><span class="profile-section-tag">NON · HALF · FULL PPR</span></div>${nflRows.length ? `<div class="sparkline">${(() => { const values = nflRows.map((row) => Number(row.fantasy_points_full_ppr) || 0); const max = Math.max(...values, 1); return nflRows.map((row, index) => `<div class="spark-col"><i style="height:${Math.max(4, values[index] / max * 100)}%"></i><span>${String(row.nfl_season).slice(-2)}</span></div>`).join(""); })()}</div><div class="chart-legend"><span>Full PPR by season</span><span>${number(career.fantasy_points_full_ppr, 1)} career PPR</span></div><div class="nfl-table"><div class="nfl-head"><span>SEASON / TEAM</span><span>GAMES</span><span>NON</span><span>HALF</span><span>FULL</span></div>${nflRows.map(nflRow).join("")}</div>` : `<div class="no-nfl"><strong>No linked NFL production.</strong><p>This profile is college-only in the current outcome window. That is a data state, not a career judgment.</p></div>`}</section>
-    <div class="profile-footnote">Player identity is joined through the college ESPN player ID. NFL rows are shown year by year regardless of career completion status.</div>`;
+    <section id="profile-production" class="profile-section production-section"><div class="profile-section-head"><div><span class="eyebrow">COLLEGE SIGNAL</span><h3>Production profile</h3></div><span class="profile-section-tag">OPPONENT ADJUSTED</span></div>${featureMarkup || `<p class="quiet-copy">No current model feature payload is available.</p>`}</section>
+    ${compMarkup}
+    <section id="profile-timeline" class="profile-section"><div class="profile-section-head"><div><span class="eyebrow">COLLEGE TIMELINE</span><h3>Season-by-season stats</h3></div><span class="profile-section-tag">${collegeRows.length} SEASONS</span></div><div class="season-stat-table-wrap"><table class="season-stat-table"><thead><tr><th>SEASON / SCHOOL</th><th>G</th><th>NATIVE YARD SHARE</th><th colspan="6">PASSING</th><th colspan="5">RUSHING</th><th colspan="5">RECEIVING</th></tr><tr><th></th><th></th><th></th><th>ATT</th><th>YDS</th><th>TD</th><th>INT</th><th>Y/A · ADJ</th><th>EPA / ATT</th><th>ATT</th><th>YDS</th><th>TD</th><th>Y/C · ADJ</th><th>EPA / C</th><th>TGT</th><th>REC</th><th>YDS</th><th>TD</th><th>Y/T · ADJ</th><th>EPA / TGT</th></tr></thead><tbody>${collegeRows.map((row) => collegeRow(row, position)).join("")}</tbody></table></div></section>
+    <section id="profile-nfl" class="profile-section"><div class="profile-section-head"><div><span class="eyebrow">NFL TRANSLATION</span><h3>Fantasy production</h3></div><span class="profile-section-tag">NON · HALF · FULL PPR</span></div>${nflRows.length ? `<div class="sparkline">${(() => { const values = nflRows.map((row) => Number(row.fantasy_points_full_ppr) || 0); const max = Math.max(...values, 1); return nflRows.map((row, index) => `<div class="spark-col"><i style="height:${Math.max(4, values[index] / max * 100)}%"></i><span>${String(row.nfl_season).slice(-2)}</span></div>`).join(""); })()}</div><div class="chart-legend"><span>Full PPR by season</span><span>${number(career.fantasy_points_full_ppr, 1)} career PPR</span></div><div class="nfl-table"><div class="nfl-head"><span>SEASON / TEAM</span><span>GAMES</span><span>NON</span><span>HALF</span><span>FULL</span></div>${nflRows.map(nflRow).join("")}</div>` : `<div class="no-nfl"><strong>No linked NFL production.</strong><p>This profile is college-only in the current outcome window. That is a data state, not a career judgment.</p></div>`}</section>
+    </main><div class="profile-footnote">Player identity is joined through the college ESPN player ID. NFL rows are shown year by year regardless of career completion status.</div></div>`;
 }
 
 async function openProfile(playerId, prospectSeason = null, modelMode = null) {

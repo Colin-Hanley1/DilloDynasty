@@ -4,30 +4,38 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="How the Dynasty Model rolling snapshot board is built, validated, and interpreted." />
-    <title>Dynasty Model / Methodology</title>
-    <link rel="stylesheet" href="./styles.css?v=20261224-sticky-header-1" />
+    <title>Dillo Dynasty / Methodology</title>
+    <link rel="stylesheet" href="./styles.css?v=20261224-profile-3" />
     <style>
-      .methodology { max-width: 960px; margin: 0 auto; }
-      .methodology article { margin-top: 18px; padding: 24px; border: 1px solid var(--line-dark); background: var(--panel); }
-      .methodology h2 { margin-bottom: 10px; font-size: 22px; letter-spacing: -.04em; }
-      .methodology h3 { margin: 22px 0 7px; font-size: 14px; }
+      .methodology { max-width: 1040px; }
+      .method-head { padding: 17px 0 16px; border-bottom: 2px solid var(--ink); }
+      .method-head h1 { margin: 8px 0 0; font: 500 30px var(--sans); }
+      .method-head p { max-width: 700px; margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+      .methodology article { max-width: 860px; margin-top: 18px; padding: 22px 0; border-top: 0; background: transparent; }
+      .methodology h2 { margin: 0 0 9px; font: 500 20px var(--sans); }
+      .methodology h3 { margin: 21px 0 7px; font: 500 15px var(--sans); }
       .methodology p, .methodology li { color: var(--muted); font-size: 13px; line-height: 1.65; }
       .methodology ul { padding-left: 20px; }
       .methodology code { color: var(--acid-dark); font-family: var(--mono); font-size: .9em; }
-      .methodology .back-link { color: var(--acid-dark); font: 10px var(--mono); text-decoration: none; text-transform: uppercase; letter-spacing: .08em; }
+      .methodology .back-link { color: var(--acid-dark); font: 8px var(--mono); text-decoration: none; text-transform: uppercase; letter-spacing: .08em; }
     </style>
   </head>
   <body>
-    <main class="dashboard-shell methodology">
-      <a class="back-link" href="./index.html">← Back to the rolling snapshot board</a>
-      <section class="dashboard-head" style="margin-top: 22px">
-        <div>
-          <div class="eyebrow">COLLEGE → NFL / MODEL NOTES</div>
-          <h1>How the board works</h1>
-          <p class="head-copy">The public board is a walk-forward research tool. It describes the evidence available at each college snapshot and keeps production, role, efficiency, team context, and NFL-entry uncertainty visible.</p>
-        </div>
-      </section>
-      <article>
+    <header class="site-rail">
+      <a class="brand-lockup" href="./index.html" aria-label="Dillo Dynasty home"><span class="brand-mark">D</span><span><strong>DILLO DYNASTY</strong><small>ROLLING SNAPSHOT MODEL</small></span></a>
+      <nav class="mode-tabs" aria-label="Primary navigation">
+        <a class="mode-tab" href="./index.html"><span>01</span> Board</a>
+        <a class="mode-tab" href="./index.html"><span>02</span> Dynasty</a>
+        <a class="mode-tab" href="./index.html"><span>03</span> Manager</a>
+        <a class="mode-tab" href="./index.html"><span>04</span> Archive</a>
+        <a class="mode-tab active" href="./methodology.html"><span>05</span> Methodology</a>
+      </nav>
+      <div class="rail-state"><span>METHOD</span></div>
+    </header>
+    <main class="app-main">
+      <div class="workspace methodology">
+        <section class="method-head"><a class="back-link" href="./index.html">← Board</a><h1>Methodology</h1><p>The board uses college production, usage, efficiency, team context, and NFL outcomes to rank the current class.</p></section>
+        <article>
         <h2>Rolling snapshot model</h2>
         <p>Players are evaluated using the latest available college snapshot rather than a single end-of-career label. The model is independent from the consensus board and does not require mock-draft placement to create its primary signal.</p>
         <h3>What is displayed</h3>
@@ -39,12 +47,13 @@
         </ul>
         <h3>How to read the ranking</h3>
         <p>The rolling big board blends sample-adjusted draftability, position-normalized expected value, and a small positional-dominance adjustment for genuine outliers. A high ranking is not a guarantee of NFL success; it is a compact statement about current evidence and modeled translation.</p>
-        <h3>WR playstyle sidecar</h3>
-        <p>Wide receivers also receive Gaussian-mixture membership probabilities across historical playstyle profiles. Those archetypes are a sidecar: they add context and historical comps but do not replace the primary rolling model.</p>
+        <h3>WR profiles</h3>
+        <p>Wide receivers also receive membership probabilities across historical playstyle profiles. These comparisons add context to the primary rolling model.</p>
         <h3>Data and limitations</h3>
-        <p>Rates should be read with their volume denominators. Small-sample profiles, unusual roles, missing team context, and out-of-distribution traits are flagged in the player profile. This is an analytical model, not film evaluation or a professional scouting grade.</p>
-      </article>
-      <footer class="site-footer"><span>DYNASTY MODEL / ROLLING SNAPSHOT</span><span>Model version and update timestamp appear on the public board.</span></footer>
+        <p>Rates should be read with their volume denominators. Small samples, unusual roles, missing team context, and out-of-distribution traits are shown in the player profile.</p>
+        </article>
+        <footer class="site-footer"><span>DILLO DYNASTY / ROLLING SNAPSHOT</span><span>Model version and update timestamp appear on the public board.</span></footer>
+      </div>
     </main>
   </body>
 </html>

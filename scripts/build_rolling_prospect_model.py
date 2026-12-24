@@ -31,6 +31,7 @@ HORIZONS = (1, 2, 3)
 USEFUL_PPG_THRESHOLDS = {"QB": 15.0, "RB": 10.0, "WR": 9.0, "TE": 8.0}
 STAGE_PRIOR_ROWS = 60.0
 DRAFTABILITY_SAMPLE_GAMES = 4.0
+DRAFTABILITY_SAMPLE_CONFIDENCE_MIN = 0.55
 DRAFTABLE_SCORE_THRESHOLD = 0.55
 WATCH_SCORE_THRESHOLD = 0.35
 
@@ -50,6 +51,7 @@ FEATURE_COLUMNS = [
     "roster_experience_years", "experience_gap",
     "age_at_snapshot", "age_missing", "age_minus_22", "height_in", "weight_lbs",
     "career_games", "last_two_games", "current_opportunity", "career_opportunity",
+    "current_role_volume", "current_role_volume_per_game", "current_role_yard_share",
     "current_team_count", "current_transfer_flag", "career_transfer_seasons",
     "current_opportunity_per_game", "career_opportunity_per_game", "current_fp_per_game",
     "career_fp_per_game", "last_two_fp_per_game", "current_fp_share", "career_fp_share",
@@ -385,6 +387,15 @@ def build_player_seasons(college_path: Path) -> pd.DataFrame:
     player["current_yards_per_opportunity"] = _safe_div(
         player["pass_yards_use"] + player["rush_yards_use"] + player["receiving_yards_use"], player["opportunity"]
     )
+    # Use the position-native volume as the evidence denominator.  A QB who
+    # appears in eight games but throws 44 passes is not a full-sample QB;
+    # games alone cannot distinguish a starter from a spot-duty backup.
+    player["current_role_volume"] = np.select(
+        [player["position"].eq("QB"), player["position"].eq("RB")],
+        [player["pass_attempts"], player["rush_attempts"]],
+        default=player["targets"],
+    )
+    player["current_role_volume_per_game"] = _safe_div(player["current_role_volume"], player["games"])
     player["current_pass_epa_per_play"] = _safe_div(player["pass_epa_adj_total"], player["pass_attempts"])
     player["current_rush_epa_per_play"] = _safe_div(player["rush_epa_adj_total"], player["rush_attempts"])
     player["current_receiving_epa_per_play"] = _safe_div(player["receiving_epa_adj_total"], player["targets"])
@@ -409,6 +420,11 @@ def build_player_seasons(college_path: Path) -> pd.DataFrame:
     player["current_pass_yard_share"] = _safe_div(player["pass_yards"], player["team_pass_yards"])
     player["current_rush_yard_share"] = _safe_div(player["rush_yards"], player["team_rush_yards"])
     player["current_receiving_yard_share"] = _safe_div(player["receiving_yards"], player["team_receiving_yards"])
+    player["current_role_yard_share"] = np.select(
+        [player["position"].eq("QB"), player["position"].eq("RB")],
+        [player["current_pass_yard_share"], player["current_rush_yard_share"]],
+        default=player["current_receiving_yard_share"],
+    )
     player["current_team_opportunity_share"] = _safe_div(player["opportunity"], player["team_opportunity"])
     player["opponent_fpi_current"] = player["opponent_fpi_mean"]
     player["opponent_def_efficiency_current"] = player["opponent_def_efficiency_mean"]
@@ -572,6 +588,7 @@ def fit_classifier(features: pd.DataFrame, target: pd.Series) -> Pipeline | Cali
             estimator=model,
             method="sigmoid",
             cv=3,
+            n_jobs=-1,
         )
     model.fit(features, target)
     return model
@@ -777,19 +794,54 @@ def fit_stage_position(
         conditional_ppg = stage_shrinkage_weight * conditional_ppg + (1.0 - stage_shrinkage_weight) * ppg_prior
         conditional_games = stage_shrinkage_weight * conditional_games + (1.0 - stage_shrinkage_weight) * games_prior
 
+    # Position-native volume is the evidence denominator.  In particular, a
+    # QB's games played can be high even when he only handled a few snaps in
+    # each game.  Keep this separate from the model's games feature so the
+    # confidence adjustment cannot mistake spot duty for a starter sample.
+    train_role_volume = pd.to_numeric(stage_train["current_role_volume"], errors="coerce").fillna(0.0)
+    score_role_volume = pd.to_numeric(score["current_role_volume"], errors="coerce").fillna(0.0)
+    train_role_share = pd.to_numeric(stage_train["current_role_yard_share"], errors="coerce").fillna(0.0)
+    score_role_share = pd.to_numeric(score["current_role_yard_share"], errors="coerce").fillna(0.0)
+    typical_role_volume = max(float(train_role_volume[train_role_volume.gt(0.0)].median()), 1.0)
+
     # A roster can say a player is a senior even when the local stat table
     # only contains three observed seasons (common for FCS-to-FBS transfers).
     # Calibrate that coverage gap against historical rows with the same
-    # position, observed stage, and gap instead of letting the observed-stage
-    # model treat the player as a normal three-season sample.
+    # position, observed stage, gap, and (for QBs) starter-level usage.  The
+    # old gap-only reference let a low-volume QB borrow the outcome rate of
+    # older full-time starters.
     experience_gap_weight = np.ones(len(score), dtype=float)
     experience_gap_rows = np.zeros(len(score), dtype=int)
+    experience_gap_applied = np.zeros(len(score), dtype=bool)
     if "experience_gap" in score and "experience_gap" in stage_rows:
         score_gaps = pd.to_numeric(score["experience_gap"], errors="coerce").to_numpy()
         train_gaps = pd.to_numeric(stage_rows["experience_gap"], errors="coerce")
+        stage_role_volume = pd.to_numeric(stage_rows["current_role_volume"], errors="coerce").fillna(0.0)
+        stage_role_share = pd.to_numeric(stage_rows["current_role_yard_share"], errors="coerce").fillna(0.0)
+        stage_role_volume_array = stage_role_volume.to_numpy()
+        stage_role_share_array = stage_role_share.to_numpy()
+        score_role_volume_array = score_role_volume.to_numpy()
+        score_role_share_array = score_role_share.to_numpy()
+        qb_gap_volume_floor = max(100.0, typical_role_volume * 0.50)
         for gap in pd.Series(score_gaps).dropna().unique():
             positions = np.flatnonzero(score_gaps == gap)
             reference = stage_rows[train_gaps.eq(gap)]
+            if position == "QB":
+                # A QB must have both meaningful volume and a meaningful share
+                # of team passing before the coverage-gap prior is allowed to
+                # influence his forecast.  Otherwise this is a low-evidence
+                # developmental sample, not a comparable older starter.
+                eligible = (
+                    (score_role_volume_array[positions] >= qb_gap_volume_floor)
+                    & (score_role_share_array[positions] >= 0.50)
+                )
+                positions = positions[eligible]
+                reference = reference[
+                    (stage_role_volume_array[train_gaps.eq(gap).to_numpy()] >= qb_gap_volume_floor)
+                    & (stage_role_share_array[train_gaps.eq(gap).to_numpy()] >= 0.50)
+                ]
+            if len(positions) == 0:
+                continue
             if len(reference) < 30:
                 continue
             conditional_reference = reference[
@@ -817,13 +869,16 @@ def fit_stage_position(
             games_reference = float(pd.to_numeric(conditional_reference["future_3yr_games"], errors="coerce").mean())
             conditional_ppg.iloc[positions] = gap_weight * conditional_ppg.iloc[positions] + (1.0 - gap_weight) * ppg_reference
             conditional_games.iloc[positions] = gap_weight * conditional_games.iloc[positions] + (1.0 - gap_weight) * games_reference
+            experience_gap_applied[positions] = True
 
     raw_expected = p_entry_3yr * conditional_ppg * conditional_games
     draft_adjusted = raw_expected * (0.75 + 0.25 * p_drafted)
     support_confidence = np.sqrt(stage_observed_rows / (stage_observed_rows + STAGE_PRIOR_ROWS)) if stage_observed_rows else 0.0
-    typical_games = max(float(pd.to_numeric(stage_train["current_games"], errors="coerce").median()), 1.0)
+    # Scale evidence by position-native volume.  This is the critical QB fix:
+    # 44 pass attempts should not receive the same evidence credit as a full
+    # season just because the player appeared in eight games.
     sample_confidence = pd.Series(
-        np.sqrt(pd.to_numeric(score["current_games"], errors="coerce").fillna(0.0).clip(lower=1.0) / typical_games).clip(0.50, 1.0),
+        np.sqrt(score_role_volume.clip(lower=1.0) / typical_role_volume).clip(0.35, 1.0),
         index=score.index,
     )
     confidence = support_confidence * sample_confidence
@@ -833,10 +888,10 @@ def fit_stage_position(
     # draftable than another. Otherwise a supported sophomore can outrank a
     # better-probability junior solely because the stage pool is larger.
     draftability_score = np.clip(p_drafted * sample_confidence.to_numpy(), 0.0, 1.0)
-    current_games = pd.to_numeric(score["current_games"], errors="coerce").fillna(0.0)
+    developmental_sample = sample_confidence.lt(DRAFTABILITY_SAMPLE_CONFIDENCE_MIN)
     draftability_status = np.select(
         [
-            current_games.lt(DRAFTABILITY_SAMPLE_GAMES),
+            developmental_sample,
             draftability_score >= DRAFTABLE_SCORE_THRESHOLD,
             draftability_score >= WATCH_SCORE_THRESHOLD,
         ],
@@ -844,7 +899,16 @@ def fit_stage_position(
         default="Low draftability signal",
     )
     annual_weights = learn_annual_weights(conditional)
-    risk_adjusted = draft_adjusted * confidence
+    # The ordinary confidence factor keeps upside visible, but it is not
+    # enough on its own when a tiny sample produces an unusually large prior-
+    # driven projection. Apply a second, explicit developmental discount to
+    # the primary board score only; the draftability score remains available
+    # as the upside signal.
+    low_evidence_board_penalty = pd.Series(
+        np.where(developmental_sample, sample_confidence, 1.0),
+        index=score.index,
+    )
+    risk_adjusted = draft_adjusted * confidence * low_evidence_board_penalty
 
     out = score.copy()
     out["probability_hgb_drafted"] = p_drafted
@@ -866,12 +930,17 @@ def fit_stage_position(
     out["confidence_factor"] = confidence
     out["draftability_score"] = draftability_score
     out["draftability_sample_confidence"] = sample_confidence
+    out["draftability_sample_confidence_min"] = DRAFTABILITY_SAMPLE_CONFIDENCE_MIN
+    out["low_evidence_board_penalty"] = low_evidence_board_penalty
     out["draftability_status"] = draftability_status
     out["draftability_sample_games_min"] = DRAFTABILITY_SAMPLE_GAMES
+    out["draftability_sample_volume"] = score_role_volume
+    out["draftability_reference_volume"] = typical_role_volume
     out["stage_shrinkage_weight"] = stage_shrinkage_weight
     out["stage_observed_rows"] = stage_observed_rows
     out["experience_gap_shrinkage_weight"] = experience_gap_weight
     out["experience_gap_reference_rows"] = experience_gap_rows
+    out["experience_gap_calibration_applied"] = experience_gap_applied
     out["primary_board_score_3yr"] = risk_adjusted
     out["risk_adjusted_score_3yr"] = risk_adjusted
     out["predicted_confidence_adjusted_3yr"] = risk_adjusted
@@ -1177,7 +1246,7 @@ def main() -> None:
             previous_metrics = {}
     backtest = previous_metrics.get("backtest", []) if args.skip_backtest else stage_backtest(snapshots, args.score_season, args.outcome_max_season)
     metrics = {
-        "model_version": "rolling_snapshot_stage_specific_ppg_hurdle_v6_draftability_ranked",
+        "model_version": "rolling_snapshot_stage_specific_ppg_hurdle_v8_qb_evidence_calibrated",
         "score_season": args.score_season,
         "training_rows": int(len(training)),
         "score_rows": int(len(score)),
@@ -1196,19 +1265,20 @@ def main() -> None:
         "annual_allocation": "conditional historical NFL PPR share by position/stage; no fixed 42/34/24 split",
         "stage_shrinkage": f"fallback stage fits shrink toward observed stage rates/means with an empirical prior of {int(STAGE_PRIOR_ROWS)} rows",
         "experience_gap_shrinkage": f"players with roster experience beyond observed stat seasons are calibrated to matching historical position/stage/gap cohorts with an empirical prior of {int(STAGE_PRIOR_ROWS)} rows",
-        "confidence_rule": "support-based confidence from observed stage rows plus current-games reliability; no hand-set freshman/sophomore/junior/senior multiplier",
-        "draftability_rule": f"sample-adjusted draft probability = probability_hgb_drafted × current-sample reliability; stage support remains in forecast confidence but does not boost the draftability rank; fewer than {int(DRAFTABILITY_SAMPLE_GAMES)} current games is labeled developmental sample",
+        "confidence_rule": "support-based confidence from observed stage rows plus position-native volume reliability; QB volume is pass attempts, RB volume is rush attempts, and WR/TE volume is targets; developmental samples receive an additional board-only evidence discount",
+        "draftability_rule": "sample-adjusted draft probability = probability_hgb_drafted × position-native volume reliability; QBs use pass attempts, RBs use rush attempts, and WR/TE use targets; low-volume samples below the confidence floor are labeled developmental",
         "draftability_thresholds": {
             "draftable_signal": DRAFTABLE_SCORE_THRESHOLD,
             "watch_developing": WATCH_SCORE_THRESHOLD,
-            "minimum_sample_games": DRAFTABILITY_SAMPLE_GAMES,
+            "minimum_sample_confidence": DRAFTABILITY_SAMPLE_CONFIDENCE_MIN,
+            "legacy_minimum_sample_games": DRAFTABILITY_SAMPLE_GAMES,
         },
         "grade_calibration": {
             "reference": "current position cohort percentile; latest=latest-by-player, historical=position-stage",
             "tier_thresholds": {"Tier 1": 99.0, "Tier 2": 90.0, "Tier 3": 75.0},
             "latest_tier_counts": latest_board["board_tier"].value_counts().to_dict(),
         },
-        "training_rule": "completed three-year outcomes from classes before score season; separate observed-stat-stage fits with roster-derived experience and experience-gap calibration, plus draft, year-one entry, three-year entry, useful-PPG, conditional-PPG, and games components",
+        "training_rule": "completed three-year outcomes from classes before score season; separate observed-stat-stage fits with position-native sample reliability, QB starter-evidence-gated experience-gap calibration, plus draft, year-one entry, three-year entry, useful-PPG, conditional-PPG, and games components",
         "feature_columns": FEATURE_COLUMNS,
         "position_metrics": position_metrics,
         "backtest": backtest,

@@ -165,6 +165,12 @@ class ModelStore:
 
         self.team_names = self._load_team_names()
         self._attach_schools(self.players)
+        team_yard_fields = ["pass_yards", "rush_yards", "receiving_yards"]
+        self._profile_team_totals = (
+            self.players.groupby(["season", "team_id"], as_index=False)[team_yard_fields]
+            .sum()
+            .rename(columns={field: f"team_{field}" for field in team_yard_fields})
+        )
 
         self.model = {}
         for season, directory in MODEL_DIRS.items():
@@ -283,6 +289,7 @@ class ModelStore:
         self._prospect_dynasty_cache: dict[tuple[int, str], pd.DataFrame] = {}
         self._manager_universe_cache: dict[tuple[int, str, int], pd.DataFrame] = {}
         self._market_source_cache: dict[str, tuple[int, pd.DataFrame]] = {}
+        self._historical_nfl_comp_cache: dict[tuple[str, int, str, int | None], dict[str, Any]] = {}
 
     @staticmethod
     def league_state() -> dict[str, Any]:
@@ -896,6 +903,9 @@ class ModelStore:
                 eligible = historical[historical["profile_eligible"].map(_truthy)]
                 if not eligible.empty:
                     historical = eligible
+            if "nfl_entry_3yr" in historical.columns:
+                entered_nfl = historical[historical["nfl_entry_3yr"].map(_truthy)]
+                historical = entered_nfl
             if pd.notna(cluster_id) and "wr_cluster_id" in historical.columns:
                 same_cluster = historical[pd.to_numeric(historical["wr_cluster_id"], errors="coerce").eq(float(cluster_id))]
                 if len(same_cluster) >= 5:
@@ -929,6 +939,115 @@ class ModelStore:
             "historical_comps": historical_comps,
             "sidecar_metrics": self.wr_sidecar.get("metrics", {}),
         })
+
+    def _historical_nfl_comps(self, row: pd.Series, season: int, limit: int = 6) -> dict[str, Any]:
+        """Return same-position historical snapshots whose NFL entry is observed.
+
+        This is intentionally a profile comparison, not a second projection. It
+        matches the current snapshot against completed historical snapshots and
+        only keeps players with an observed three-year NFL entry outcome.
+        """
+        player_key = _key(row.get("player_id"))
+        position = str(row.get("final_position") or row.get("position") or "").upper()
+        stage_value = pd.to_numeric(row.get("college_year", row.get("model_stage")), errors="coerce")
+        stage = int(stage_value) if pd.notna(stage_value) else None
+        cache_key = (player_key, int(season), position, stage)
+        if cache_key in self._historical_nfl_comp_cache:
+            return self._historical_nfl_comp_cache[cache_key]
+
+        empty = {"rows": [], "meta": {"eligible_rows": 0, "comparison_stage": stage, "feature_count": 0}}
+        snapshots = self.rolling_model.get("snapshots", pd.DataFrame())
+        if snapshots.empty or not position:
+            self._historical_nfl_comp_cache[cache_key] = empty
+            return empty
+
+        history = snapshots.copy()
+        history["_position"] = history.get("final_position", history.get("position", "")).astype(str).str.upper()
+        history["_class_season"] = pd.to_numeric(history.get("class_season"), errors="coerce")
+        history = history[
+            history["_position"].eq(position)
+            & history["_class_season"].lt(int(season))
+            & history.get("future_3yr_complete", pd.Series(False, index=history.index)).map(_truthy)
+            & history.get("nfl_entry_3yr", pd.Series(False, index=history.index)).map(_truthy)
+        ].copy()
+        if history.empty:
+            self._historical_nfl_comp_cache[cache_key] = empty
+            return empty
+
+        same_stage = False
+        if stage is not None and "college_year" in history:
+            stage_history = history[pd.to_numeric(history["college_year"], errors="coerce").eq(stage)].copy()
+            if len(stage_history) >= max(limit * 2, 12):
+                history = stage_history
+                same_stage = True
+
+        shared_features = [
+            "current_fp_per_game", "current_opportunity_per_game", "current_position_epa_per_play",
+            "current_explosive_rate", "current_team_opportunity_share", "height_in", "weight_lbs",
+        ]
+        position_features = {
+            "QB": ["current_pass_yard_share", "current_yards_per_attempt", "current_pass_epa_per_play"],
+            "RB": ["current_rush_yard_share", "current_yards_per_carry", "current_rush_epa_per_play"],
+            "WR": ["current_receiving_yard_share", "current_yards_per_target", "current_receiving_epa_per_play"],
+            "TE": ["current_receiving_yard_share", "current_yards_per_target", "current_receiving_epa_per_play"],
+        }
+        features = [field for field in shared_features + position_features.get(position, []) if field in history.columns and field in row.index]
+        target = pd.to_numeric(pd.Series({field: row.get(field) for field in features}), errors="coerce")
+        features = [field for field in features if pd.notna(target.get(field))]
+        if len(features) < 3:
+            empty["meta"].update({"eligible_rows": int(len(history)), "comparison_stage": stage if same_stage else "all", "feature_count": len(features)})
+            self._historical_nfl_comp_cache[cache_key] = empty
+            return empty
+
+        matrix = history[features].apply(pd.to_numeric, errors="coerce")
+        medians = matrix.median()
+        scales = matrix.std().replace(0.0, np.nan).fillna(1.0)
+        normalized = (matrix.fillna(medians) - target[features].fillna(medians)) / scales
+        history["_comp_distance"] = np.sqrt(normalized.pow(2).mean(axis=1))
+        history = history.sort_values(["_comp_distance", "class_season"], ascending=[True, False])
+        history = history.drop_duplicates("player_id_key", keep="first") if "player_id_key" in history else history.drop_duplicates("player_id", keep="first")
+
+        rows: list[dict[str, Any]] = []
+        for _, comp in history.head(limit).iterrows():
+            comp_id = _key(comp.get("player_id"))
+            comp_season = pd.to_numeric(comp.get("season"), errors="coerce")
+            school_rows = self.players[self.players["player_id_key"].eq(comp_id)]
+            if pd.notna(comp_season):
+                season_rows = school_rows[school_rows["season"].eq(int(comp_season))]
+                if not season_rows.empty:
+                    school_rows = season_rows
+            school = school_rows.iloc[-1].get("school") if not school_rows.empty else None
+            rows.append(_clean_record({
+                "player_id": comp.get("player_id"),
+                "athlete_name": comp.get("athlete_name"),
+                "school": school,
+                "position": position,
+                "class_season": comp.get("class_season"),
+                "snapshot_season": comp.get("season"),
+                "college_year": comp.get("college_year"),
+                "similarity_distance": comp.get("_comp_distance"),
+                "similarity_score": 1.0 / (1.0 + float(comp.get("_comp_distance") or 0.0)),
+                "nfl_entry_3yr": True,
+                "drafted": comp.get("drafted"),
+                "draft_round": comp.get("draft_round"),
+                "draft_pick": comp.get("draft_pick"),
+                "rookie_season": comp.get("rookie_season"),
+                "future_3yr_ppr": comp.get("future_3yr_ppr"),
+                "future_3yr_ppg": comp.get("future_3yr_ppg"),
+                "nfl_points_y1": comp.get("nfl_points_y1"),
+                "nfl_points_y2": comp.get("nfl_points_y2"),
+                "nfl_points_y3": comp.get("nfl_points_y3"),
+            }))
+        result = {
+            "rows": rows,
+            "meta": {
+                "eligible_rows": int(len(history)),
+                "comparison_stage": stage if same_stage else "all completed stages",
+                "feature_count": len(features),
+            },
+        }
+        self._historical_nfl_comp_cache[cache_key] = result
+        return result
 
     @staticmethod
     def _assign_prediction_ranks(
@@ -3317,6 +3436,7 @@ class ModelStore:
                 "snapshot_season", "snapshot_label", "recruiting_missing",
                 "rolling_raw_score_3yr",
             ]
+            historical_comps = self._historical_nfl_comps(row, season)
             return {
                 "season": season,
                 "model_mode_requested": "rolling",
@@ -3328,6 +3448,8 @@ class ModelStore:
                 "wr_sidecar": self._wr_sidecar_for_player(player_id, season) if str(prospect.get("position")) == "WR" else None,
                 "model": _clean_record({field: row.get(field) for field in rolling_fields}),
                 "snapshot_history": snapshot_history,
+                "historical_nfl_comps": historical_comps["rows"],
+                "historical_nfl_comp_meta": historical_comps["meta"],
                 "features": _clean_record({
                     field: row.get(field)
                     for field in self.rolling_model.get("metrics", {}).get("feature_columns", [])
@@ -3453,6 +3575,7 @@ class ModelStore:
             "age_adjusted_last_two_fp_rate",
         ]
         model_view = _clean_record({field: row.get(field) for field in model_fields})
+        historical_comps = self._historical_nfl_comps(row, season)
         return {
             "season": season,
             "model_mode_requested": artifact["requested_mode"],
@@ -3460,6 +3583,8 @@ class ModelStore:
             "model_mode_available": artifact["post_draft_available"],
             "prospect": prospect,
             "model": model_view,
+            "historical_nfl_comps": historical_comps["rows"],
+            "historical_nfl_comp_meta": historical_comps["meta"],
             "features": features,
             "profile": self.profile(player_id),
         }
@@ -3497,15 +3622,27 @@ class ModelStore:
             "position": identity.get("position"),
             "school": identity.get("school"),
         })
+        profile_rows = rows.copy()
+        share_fields = {
+            "pass_yards": "pass_yard_share",
+            "rush_yards": "rush_yard_share",
+            "receiving_yards": "receiving_yard_share",
+        }
+        profile_rows = profile_rows.merge(self._profile_team_totals, on=["season", "team_id"], how="left")
+        for field, output in share_fields.items():
+            profile_rows[output] = profile_rows[field].div(
+                pd.to_numeric(profile_rows[f"team_{field}"], errors="coerce").replace(0.0, np.nan)
+            )
         college_cols = [
             "season", "school", "team_id", "athlete_name", "position", "games", "pass_attempts", "pass_yards",
             "pass_touchdowns", "interceptions", "rush_attempts", "rush_yards", "rush_touchdowns", "targets",
             "receptions", "receiving_yards", "receiving_touchdowns", "completion_rate", "yards_per_attempt",
             "yards_per_carry", "yards_per_target", "catch_rate", "yards_per_attempt_adj", "yards_per_carry_adj",
             "yards_per_target_adj", "pass_epa_per_attempt_adj", "rush_epa_per_carry_adj", "receiving_epa_per_target_adj",
+            "pass_yard_share", "rush_yard_share", "receiving_yard_share",
             "opponent_games_with_fpi", "opponent_fpi_mean", "opponent_def_efficiency_mean", "adjustment_no_strength",
         ]
-        college = [_clean_record({col: row.get(col) for col in college_cols}) for _, row in rows.iterrows()]
+        college = [_clean_record({col: row.get(col) for col in college_cols}) for _, row in profile_rows.iterrows()]
 
         career: dict[str, Any] = {}
         for col in [
