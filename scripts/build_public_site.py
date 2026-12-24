@@ -74,14 +74,17 @@ def export_profiles(store: ModelStore, season: int, rows: list[dict], output: Pa
     written = 0
     for row in rows:
         rank = row.get("board_rank")
-        if profile_limit > 0 and (rank is None or float(rank) > profile_limit):
+        # The curated default board must remain fully explorable even when the
+        # public build uses a compact top-N profile export. Boarded players
+        # outside that cutoff still need their full comp and timeline payload.
+        if profile_limit > 0 and not bool(row.get("is_boarded")) and (rank is None or float(rank) > profile_limit):
             continue
         player_id = row.get("player_id")
         if player_id is None:
             continue
         payload = store.prospect(season, str(player_id), "pre_draft", "rolling", "latest")
         if payload:
-            write_json(output / "profiles" / "2026" / f"{player_id}.json", payload)
+            write_json(output / "profiles" / str(season) / f"{player_id}.json", payload)
             written += 1
     return written
 
