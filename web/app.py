@@ -223,7 +223,13 @@ class ModelStore:
             for key in ("board", "predictions", "targets", "post_board", "post_predictions"):
                 frame = self.model[season][key]
                 if not frame.empty and "player_id" in frame.columns:
+                    # Parquet/CSV artifacts can arrive highly fragmented after
+                    # their feature columns are assembled. Copy before adding
+                    # the lookup key so public/export builds do not emit a
+                    # PerformanceWarning for every artifact.
+                    frame = frame.copy()
                     frame["player_id_key"] = frame["player_id"].map(_key)
+                    self.model[season][key] = frame
 
         rolling_metrics = _read_json(ROLLING_MODEL_DIR / "rolling_metrics.json")
         rolling_predictions = self._load_table(ROLLING_MODEL_DIR / "rolling_predictions.parquet")
@@ -231,9 +237,13 @@ class ModelStore:
             ROLLING_MODEL_DIR / f"rolling_{int(rolling_metrics.get('score_season', 2026))}_board.csv"
         )
         rolling_snapshots = self._load_table(ROLLING_MODEL_DIR / "prospect_snapshots.parquet")
+        rolling_frames = []
         for frame in (rolling_board, rolling_predictions, rolling_snapshots):
             if not frame.empty and "player_id" in frame.columns:
+                frame = frame.copy()
                 frame["player_id_key"] = frame["player_id"].map(_key)
+            rolling_frames.append(frame)
+        rolling_board, rolling_predictions, rolling_snapshots = rolling_frames
         self.rolling_model = {
             "board": rolling_board,
             "predictions": rolling_predictions,
@@ -1438,7 +1448,14 @@ class ModelStore:
             frame = self._load_market_source(source)
             minimum_rows = int(definition.get("minimum_rows", 1))
             available = not frame.empty and len(frame) >= minimum_rows
-            formats = {value.strip().lower() for value in frame["market_format"].astype(str) if value.strip() and value.lower() != "nan"} if not frame.empty else set()
+            formats = set()
+            if not frame.empty and "market_format" in frame.columns:
+                for raw_value in frame["market_format"].tolist():
+                    if pd.isna(raw_value):
+                        continue
+                    value = str(raw_value).strip().lower()
+                    if value and value != "nan":
+                        formats.add(value)
             as_of = None
             if available and frame["market_as_of"].astype(str).ne("").any():
                 as_of = frame.loc[frame["market_as_of"].astype(str).ne(""), "market_as_of"].iloc[0]
