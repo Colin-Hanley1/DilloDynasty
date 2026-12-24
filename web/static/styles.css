@@ -637,6 +637,11 @@ body { font-size: 13px; }
 .prospect-table th:nth-child(2), .prospect-table td:nth-child(2) { position: sticky; left: 74px; z-index: 6; }
 .prospect-table th:first-child, .prospect-table th:nth-child(2) { background: #f5f3f0; }
 .prospect-table td:first-child, .prospect-table td:nth-child(2) { box-shadow: 4px 0 6px -7px rgba(0,0,0,.25); }
+.prospect-table thead th { z-index: 20; }
+.prospect-table thead th:first-child { z-index: 22; }
+.prospect-table thead th:nth-child(2) { z-index: 21; }
+.prospect-table tbody td:first-child { z-index: 3; }
+.prospect-table tbody td:nth-child(2) { z-index: 2; }
 .prospect-table tbody tr:nth-child(even) td:first-child, .prospect-table tbody tr:nth-child(even) td:nth-child(2) { background: #faf9f7; }
 .prospect-table tbody tr:hover td:first-child, .prospect-table tbody tr:hover td:nth-child(2) { background: #f1f5ff; }
 .rank-cell { width: 74px; color: #777; font: 500 11px var(--mono); }
