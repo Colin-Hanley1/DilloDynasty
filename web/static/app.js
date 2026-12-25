@@ -239,12 +239,25 @@ function staticProspectPayload(base, url) {
     return value !== null && value >= volumeMin;
   });
 
-  if (position !== "ALL") {
-    const boardOrdered = [...rows].sort((a, b) => staticCompare(a.combined_board_score ?? a.draftability_score, b.combined_board_score ?? b.draftability_score, false));
-    const activeOrdered = [...rows].sort((a, b) => staticCompare(a.conditional_active_score_3yr ?? a.predicted_hgb_active_3yr, b.conditional_active_score_3yr ?? b.predicted_hgb_active_3yr, false));
-    const activeRanks = new Map(activeOrdered.map((row, index) => [String(row.player_id), index + 1]));
-    boardOrdered.forEach((row, index) => { row.board_rank = index + 1; row.rank_scope = "full eligible pool"; row.active_rank = activeRanks.get(String(row.player_id)); });
-  }
+  // Board rank is a view-relative display rank. Recalculate it after every
+  // active filter so a position, tier, search, metric, or volume view starts
+  // at #1 without changing the underlying model score or sort behavior.
+  const boardOrdered = [...rows].sort((a, b) => staticCompare(
+    a.combined_board_score ?? a.post_draft_board_score_3yr ?? a.primary_board_score_3yr ?? a.draftability_score,
+    b.combined_board_score ?? b.post_draft_board_score_3yr ?? b.primary_board_score_3yr ?? b.draftability_score,
+    false,
+  ));
+  const activeOrdered = [...rows].sort((a, b) => staticCompare(
+    a.conditional_active_score_3yr ?? a.predicted_hgb_active_3yr,
+    b.conditional_active_score_3yr ?? b.predicted_hgb_active_3yr,
+    false,
+  ));
+  const activeRanks = new Map(activeOrdered.map((row, index) => [String(row.player_id), index + 1]));
+  boardOrdered.forEach((row, index) => {
+    row.board_rank = index + 1;
+    row.rank_scope = "filtered view";
+    row.active_rank = activeRanks.get(String(row.player_id));
+  });
   rows = staticProspectSort(rows, sort, direction);
   const total = rows.length;
   const visibleRows = sort === "position" && position === "ALL" ? rows : rows.slice(0, 500);
@@ -259,7 +272,7 @@ function staticProspectPayload(base, url) {
     snapshot_stage: params.get("snapshot_stage") || base.snapshot_stage,
     total,
     rows: visibleRows,
-    rank_scope: position === "ALL" ? "combined eligible pool" : "full eligible pool",
+    rank_scope: "filtered view",
     filters: { sort, direction, metric: metric || null, metric_min: Number.isFinite(metricMin) ? metricMin : null, volume_field: volumeField || null, volume_min: Number.isFinite(volumeMin) ? volumeMin : null },
     view_stats: {
       ...(base.view_stats || {}),

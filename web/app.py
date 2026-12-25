@@ -3335,7 +3335,7 @@ class ModelStore:
                 "snapshot_stage": snapshot_stage,
                 "total": 0,
                 "rows": [],
-                "rank_scope": "combined eligible pool" if from_prediction_pool and position == "ALL" else "full eligible pool" if from_prediction_pool else "board artifact",
+                "rank_scope": "filtered view",
                 "rank_driver": "sample-adjusted draftability + position-normalized value + positional outlier bonus" if rolling_pipeline else "projected value",
                 "filters": {
                     "sort": sort,
@@ -3411,6 +3411,42 @@ class ModelStore:
         if volume_field and volume_min is not None and volume_field in volume_columns:
             volume_values = pd.to_numeric(frame.get(volume_columns[volume_field]), errors="coerce")
             frame = frame[volume_values.ge(volume_min).fillna(False)].copy()
+
+        # Board rank is a display rank for the active view, not a permanent
+        # rank from the unfiltered prediction pool. Recalculate after every
+        # filter so position, tier, search, metric, and volume views each start
+        # at #1 while preserving the model's ordering driver.
+        if "combined_board_score" in frame.columns:
+            board_score = pd.to_numeric(frame["combined_board_score"], errors="coerce")
+        elif model_mode == "post_draft" and "post_draft_board_score_3yr" in frame.columns:
+            board_score = pd.to_numeric(frame["post_draft_board_score_3yr"], errors="coerce")
+        elif "primary_board_score_3yr" in frame.columns:
+            board_score = pd.to_numeric(frame["primary_board_score_3yr"], errors="coerce")
+        elif "predicted_confidence_adjusted_3yr" in frame.columns:
+            board_score = pd.to_numeric(frame["predicted_confidence_adjusted_3yr"], errors="coerce")
+        else:
+            board_score = pd.Series(np.nan, index=frame.index, dtype=float)
+        if board_score.notna().any():
+            frame["board_rank"] = board_score.rank(method="first", ascending=False)
+        elif "board_rank" in frame.columns:
+            existing_board_rank = pd.to_numeric(frame["board_rank"], errors="coerce")
+            frame["board_rank"] = existing_board_rank.rank(method="first", ascending=True)
+
+        active_column = next(
+            (column for column in ("conditional_active_score_3yr", "predicted_hgb_active_3yr") if column in frame.columns),
+            None,
+        )
+        active_score = (
+            pd.to_numeric(frame[active_column], errors="coerce")
+            if active_column
+            else pd.Series(np.nan, index=frame.index, dtype=float)
+        )
+        if active_score.notna().any():
+            frame["active_rank"] = active_score.rank(method="first", ascending=False)
+        elif "active_rank" in frame.columns:
+            existing_active_rank = pd.to_numeric(frame["active_rank"], errors="coerce")
+            frame["active_rank"] = existing_active_rank.rank(method="first", ascending=True)
+        frame["rank_scope"] = "filtered view"
 
         ascending = direction == "asc"
         combined_sort = from_prediction_pool and position == "ALL" and "fantasy_grade_combined" in frame.columns
@@ -3504,7 +3540,7 @@ class ModelStore:
             "snapshot_stage": snapshot_stage,
             "total": int(len(frame)),
             "rows": rows,
-            "rank_scope": "combined eligible pool" if combined_view else "full eligible pool" if from_prediction_pool else "board artifact",
+            "rank_scope": "filtered view",
             "rank_driver": (
                 "sample-adjusted draftability + position-normalized value + positional outlier bonus"
                 if rolling_pipeline
