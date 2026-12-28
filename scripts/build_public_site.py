@@ -43,7 +43,7 @@ pass_attempts pass_play_count rush_attempts rush_play_count targets target_play_
 """.split()
 sys.path.insert(0, str(ROOT))
 
-from web.app import ModelStore, _read_json, _safe_value  # noqa: E402
+from web.app import ModelStore, _read_json, _safe_value, historical_outcome_fields  # noqa: E402
 
 
 def write_json(path: Path, payload: object) -> None:
@@ -105,6 +105,20 @@ def export_legacy_profiles(store: ModelStore, rows: list[dict], output: Path) ->
     return written
 
 
+def export_historical_profiles(store: ModelStore, payload: dict, output: Path) -> int:
+    written = 0
+    for row in payload.get("rows", []):
+        player_id = row.get("player_id")
+        class_season = row.get("class_season")
+        if player_id is None or class_season is None:
+            continue
+        profile = store.historical_rookie_profile(int(class_season), str(player_id), "pre_draft")
+        if profile:
+            write_json(output / "historical-profiles" / str(class_season) / f"{player_id}.json", profile)
+            written += 1
+    return written
+
+
 def build(output: Path, profile_limit: int) -> dict[str, object]:
     clear_output(output)
     shutil.copytree(STATIC_SOURCE, output, dirs_exist_ok=True, ignore=shutil.ignore_patterns("README.md", "config.js"))
@@ -113,8 +127,18 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
     score_season = int(store.rolling_model.get("metrics", {}).get("score_season", 2026))
     data_root = output / "data"
     data_root.mkdir(parents=True, exist_ok=True)
+    historical_payload: dict | None = None
     if HISTORICAL_ROOKIE_PATH.exists():
-        shutil.copyfile(HISTORICAL_ROOKIE_PATH, data_root / "historical-rookie-boards.json")
+        historical_payload = _read_json(HISTORICAL_ROOKIE_PATH, {"classes": [], "rows": []})
+        historical_payload["rows"] = [
+            {
+                **row,
+                **historical_outcome_fields(row),
+                **store.historical_in_progress_fields(row),
+            }
+            for row in historical_payload.get("rows", [])
+        ]
+        write_json(data_root / "historical-rookie-boards.json", historical_payload)
     if NFL_WEEKLY_TRENDS_PATH.exists():
         shutil.copyfile(NFL_WEEKLY_TRENDS_PATH, data_root / "dynasty-trends.json")
 
@@ -122,7 +146,6 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
     summary["model_seasons"] = [score_season]
     summary["public_static"] = True
     write_json(data_root / "summary.json", summary)
-    write_json(data_root / "market-sources.json", store.market_source_status())
 
     exported_stages: list[str] = []
     latest_rows: list[dict] = []
@@ -143,7 +166,6 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         "season": str(store.active_model.get("metrics", {}).get("as_of_season", 2025)),
         "prospect_season": str(score_season),
         "prospect_model": "pre_draft",
-        "market_sources": "dynastyprocess,fantasypros,fantasycalc,dynastynerds",
     })
     dynasty_season = dynasty.get("season", 2025)
     write_json(data_root / "dynasty" / f"{dynasty_season}-{score_season}.json", dynasty)
@@ -157,6 +179,7 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
 
     public_profiles = export_profiles(store, score_season, latest_rows, output, profile_limit)
     legacy_profiles = export_legacy_profiles(store, players.get("rows", []), output)
+    historical_profiles = export_historical_profiles(store, historical_payload or {}, output)
 
     manifest = {
         "built_at": datetime.now(timezone.utc).isoformat(),
@@ -167,6 +190,7 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         "prospect_count": len(latest_rows),
         "public_profile_count": public_profiles,
         "legacy_profile_count": legacy_profiles,
+        "historical_profile_count": historical_profiles,
         "dynasty_count": dynasty.get("total", 0),
         "historical_rookie_classes": len(_read_json(HISTORICAL_ROOKIE_PATH).get("classes", [])) if HISTORICAL_ROOKIE_PATH.exists() else 0,
         "dynasty_trend_season": _read_json(NFL_WEEKLY_TRENDS_PATH).get("season") if NFL_WEEKLY_TRENDS_PATH.exists() else None,

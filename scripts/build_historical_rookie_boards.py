@@ -219,7 +219,7 @@ def output_row(row: pd.Series) -> dict[str, object]:
         "capital_model_available", "capital_model_training_rows", "capital_adjusted_score", "capital_adjustment",
         "capital_adjusted_entry_3yr", "capital_board_rank", "capital_adjusted_grade",
         "drafted", "draft_year", "draft_round", "draft_pick", "rookie_season", "historical_inclusion",
-        "nfl_entry_y1", "nfl_entry_3yr", "nfl_games_y1", "nfl_ppg_y1", "nfl_points_y1", "future_3yr_games",
+        "nfl_entry_y1", "nfl_entry_3yr", "nfl_games_y1", "nfl_ppg_y1", "nfl_points_y1", "future_3yr_complete", "future_3yr_games",
         "future_3yr_ppg", "future_3yr_ppr", "current_games", "current_fp_per_game", "current_opportunity_per_game",
         "current_opportunity", "current_team_opportunity_share", "current_position_epa_per_play", "current_explosive_rate",
         "current_yards_per_attempt", "current_yards_per_carry", "current_yards_per_target", "current_yards_per_opportunity",

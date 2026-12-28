@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Dillo Dynasty / Rookie Board</title>
     <link rel="icon" type="image/png" href="./assets/dillo-armadillo.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261228-dynasty-popup-headshot-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261228-historical-profile-1" />
   </head>
   <body>
     <header class="site-rail">
@@ -58,14 +58,14 @@
       </section>
 
       <section id="historical-view" class="view-panel hidden">
-        <div class="archive-head historical-head"><div><div class="eyebrow">HISTORICAL ROOKIE BOARDS</div><h2>Rookie rankings by class</h2></div><p>Walk-forward rankings using only information available before each class entered the NFL.</p></div>
-        <div class="filter-strip historical-controls">
-          <label><span>CLASS</span><select id="historical-season"><option value="2025">2025</option></select></label>
-          <label><span>POSITION</span><select id="historical-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
-          <label><span>PLAYER POOL</span><select id="historical-status"><option value="ALL">Drafted + notable undrafted</option><option value="DRAFTED">Drafted only</option><option value="UDFA">All undrafted shown</option><option value="NFL_ENTRY">Undrafted NFL entrants</option><option value="MODEL_UDFA">Model UDFA watch</option></select></label>
-          <label><span>MODEL VIEW</span><select id="historical-model"><option value="pre_draft">Pre-draft evaluation</option><option value="capital_adjusted">Capital-adjusted projection</option></select></label>
-          <label><span>SORT</span><select id="historical-sort"><option value="rank">Board rank</option><option value="grade">Historical grade</option><option value="score">Model score</option><option value="entry">3YR entry probability</option><option value="rookie">Rookie PPG</option><option value="three_year">3YR PPG</option><option value="draft">Draft pick</option><option value="position">Position</option><option value="name">Player name</option></select></label>
-          <label class="control-block control-search"><span>Find a player</span><input id="historical-search" type="search" placeholder="Player or school" autocomplete="off" /></label>
+        <div class="view-label historical-view-label"><strong>Historical rookie boards</strong><span>walk-forward classes</span><span>college signal → NFL result</span></div>
+        <div class="board-controls historical-controls">
+          <label class="control-block"><span>Draft class</span><select id="historical-season"><option value="2024">2025 draft</option></select></label>
+          <label class="control-block"><span>Position</span><select id="historical-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
+          <label class="control-block"><span>Player pool</span><select id="historical-status"><option value="ALL">Drafted + notable undrafted</option><option value="DRAFTED">Drafted only</option><option value="UDFA">All undrafted shown</option><option value="NFL_ENTRY">Undrafted NFL entrants</option><option value="MODEL_UDFA">Model UDFA watch</option></select></label>
+          <label class="control-block"><span>Model view</span><select id="historical-model"><option value="pre_draft">Pre-draft evaluation</option><option value="capital_adjusted">Capital-adjusted projection</option></select></label>
+          <label class="control-block"><span>Sort output by</span><select id="historical-sort"><option value="rank">Board rank</option><option value="grade">Historical grade</option><option value="score">Model score</option><option value="entry">3YR entry probability</option><option value="production">College FP/G</option><option value="share">Team usage share</option><option value="epa">EPA/play</option><option value="rookie">Rookie PPG</option><option value="y1_games">Rookie games</option><option value="three_year">3YR PPG</option><option value="three_year_games">3YR games</option><option value="current_nfl">Current NFL PPG</option><option value="draft">Draft pick</option><option value="position">Position</option><option value="name">Player name</option></select></label>
+          <label class="control-block control-search"><span>Find a player</span><input id="historical-search" type="search" placeholder="Player or school / press /" autocomplete="off" /></label>
         </div>
         <div id="historical-meta" class="model-mode-note" aria-live="polite"></div>
         <div class="table-toolbar"><div><strong><span id="historical-count">—</span> players in view</strong></div><span class="table-scroll-note">Model rank · outcome shown separately</span></div>
@@ -76,20 +76,20 @@
       <section id="dynasty-view" class="view-panel hidden">
         <div class="board-controls dynasty-controls">
           <label class="control-block"><span>As of</span><select id="dynasty-season"><option value="2025">2025</option><option value="2026">2026</option></select></label>
+          <label class="control-block"><span>League format</span><select id="dynasty-format"><option value="superflex" selected>Superflex</option><option value="1qb">1QB</option></select></label>
           <label class="control-block"><span>Prospect class</span><select id="dynasty-prospect-season"><option value="2026">2026</option></select></label>
           <label class="control-block"><span>Position</span><select id="dynasty-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
           <label class="control-block"><span>Trend window</span><select id="dynasty-trend-window"><option value="4" selected>Last 4 weeks</option><option value="8">Last 8 weeks</option></select></label>
           <label class="control-block control-search"><span>Find a player</span><input id="dynasty-search" type="search" placeholder="Player or team / press /" autocomplete="off" /></label>
         </div>
         <div class="query-row dynasty-query-row">
-          <label class="control-block"><span>Sort output by</span><select id="dynasty-sort"><option value="value">Dynasty value</option><option value="grade">Dynasty grade</option><option value="current_ppr">Current PPR / game</option><option value="trend_ppr">Recent PPR / game</option><option value="trend_delta">PPR change</option><option value="role">Recent role / week</option><option value="role_delta">Role change</option><option value="age">Age</option><option value="availability">Availability</option><option value="y1">Y1 projection</option><option value="y2">Y2 projection</option><option value="y3">Y3 projection</option><option value="market_average">Market average</option><option value="market_dynastyprocess">DynastyProcess</option><option value="market_fantasypros">FantasyPros</option><option value="market_fantasycalc">FantasyCalc</option><option value="market_dynastynerds">Dynasty Nerds</option><option value="position">Position</option><option value="name">Player name</option></select></label>
+          <label class="control-block"><span>Sort output by</span><select id="dynasty-sort"><option value="value">Dynasty value</option><option value="grade">Dynasty grade</option><option value="current_ppr">Current PPR / game</option><option value="trend_ppr">Recent PPR / game</option><option value="trend_delta">PPR change</option><option value="role">Recent role / week</option><option value="role_delta">Role change</option><option value="age">Age</option><option value="availability">Availability</option><option value="y1">Y1 projection</option><option value="y2">Y2 projection</option><option value="y3">Y3 projection</option><option value="position">Position</option><option value="name">Player name</option></select></label>
           <label class="control-block"><span>Metric threshold</span><select id="dynasty-metric"><option value="">No threshold</option><option value="current_ppr">Current PPR / game</option><option value="trend_ppr">Recent PPR / game</option><option value="trend_delta">PPR change</option><option value="role">Recent role / week</option><option value="role_delta">Role change</option><option value="availability">Availability</option><option value="value">Dynasty value</option><option value="y1">Y1 projection</option><option value="y3">Y3 projection</option></select></label>
           <label class="control-block"><span>Minimum value</span><input id="dynasty-metric-min" type="number" step="0.01" min="0" placeholder="e.g. 15" /></label>
           <label class="control-block model-toggle" title="Include current prospect projections"><span>Prospects</span><div class="toggle-control"><input id="dynasty-include-prospects" type="checkbox" role="switch" checked /><span class="toggle-track" aria-hidden="true"></span><strong>Include class</strong></div></label>
           <label class="control-block model-toggle" data-static-unavailable="true" title="Use actual draft capital when available"><span>Capital</span><div class="toggle-control"><input id="dynasty-post-draft" type="checkbox" role="switch" /><span class="toggle-track" aria-hidden="true"></span><strong>Use draft capital</strong></div></label>
         </div>
         <div id="dynasty-mode-note" class="model-mode-note" aria-live="polite"></div>
-        <div class="market-comparison-bar"><div><span class="eyebrow">MARKET SOURCES</span><span id="market-source-note">Compare against selected market snapshots.</span></div><div class="market-source-checks"><label><input id="market-dynastyprocess" type="checkbox" data-market-source="dynastyprocess" /><span>DynastyProcess</span></label><label><input id="market-fantasypros" type="checkbox" data-market-source="fantasypros" /><span>FantasyPros</span></label><label><input id="market-fantasycalc" type="checkbox" data-market-source="fantasycalc" /><span>FantasyCalc</span></label><label><input id="market-dynastynerds" type="checkbox" data-market-source="dynastynerds" /><span>Dynasty Nerds</span></label></div></div>
         <div class="table-toolbar"><div><strong><span id="dynasty-count">—</span> players</strong></div><span class="table-scroll-note">Swipe sideways for columns</span></div>
         <div id="dynasty-grid" class="table-shell" aria-live="polite"></div>
         <div id="dynasty-empty" class="empty-state hidden"><strong>No dynasty assets match this cut.</strong><span>Include prospects or broaden the filters.</span></div>
@@ -148,7 +148,7 @@
         </div>
         <div class="league-analytics-grid">
           <section class="data-panel league-overview-panel"><div class="panel-heading"><div><span class="eyebrow">LEAGUE</span><h2>Power map</h2></div><span id="manager-league-count" class="panel-note">0 TEAMS</span></div><div id="manager-league-overview" class="league-overview"></div></section>
-          <section class="data-panel league-trades-panel"><div class="panel-heading"><div><span class="eyebrow">TRADE MARKET</span><h2>Suggested deals</h2></div><span id="manager-trade-status" class="panel-note">MODEL EDGE / MARKET FAIR</span></div><div id="manager-trades" class="trade-list"></div></section>
+          <section class="data-panel league-trades-panel"><div class="panel-heading"><div><span class="eyebrow">MODEL TRADES</span><h2>Suggested deals</h2></div><span id="manager-trade-status" class="panel-note">MODEL EDGE</span></div><div id="manager-trades" class="trade-list"></div></section>
           <section class="data-panel league-draft-panel"><div class="panel-heading"><div><span class="eyebrow">DRAFT</span><h2>Draft board</h2></div><span class="panel-note">OWNED PICKS</span></div><div id="manager-draft" class="draft-list"></div></section>
           <section class="data-panel league-picks-panel"><div class="panel-heading"><div><span class="eyebrow">DRAFT ORDER</span><h2>Draft order</h2></div><span class="panel-note">BY YEAR / ROUND</span></div><div id="manager-pick-board" class="pick-board"></div></section>
         </div>

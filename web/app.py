@@ -23,6 +23,7 @@ NFL_LINKAGE_PATH = ROOT / "data" / "nfl_outcomes" / "player_linkage.parquet"
 NFL_SEASON_PATH = ROOT / "data" / "nfl_outcomes" / "nfl_player_season.parquet"
 NFL_CAREER_PATH = ROOT / "data" / "nfl_outcomes" / "nfl_player_career.parquet"
 NFL_PLAYERS_PATH = ROOT / "data" / "source" / "nflverse" / "players.parquet"
+NFL_WEEKLY_ROSTER_DIR = ROOT / "data" / "source" / "nflverse"
 MODEL_DIRS = {
     2025: ROOT / "data" / "fantasy_model",
     2026: ROOT / "data" / "fantasy_model_2026",
@@ -44,6 +45,18 @@ BOARDED_PLAYERS_PATH = ROOT / "data" / "boarded_players.csv"
 BOARDED_PLAYERS_TEXT_PATH = ROOT / "data" / "boarded_players.txt"
 DYNASTY_POSITIONS = {"QB", "RB", "WR", "TE"}
 DYNASTY_VALUE_WEIGHTS = {1: 0.50, 2: 0.30, 3: 0.20}
+DYNASTY_FORMATS = {
+    "superflex": {
+        "label": "Superflex",
+        "qb_replacement_rank": 24,
+        "note": "12-team superflex · QB scarcity above QB24",
+    },
+    "1qb": {
+        "label": "1QB",
+        "qb_replacement_rank": 12,
+        "note": "12-team 1QB · QB scarcity above QB12",
+    },
+}
 WR_STYLE_LABEL_ALIASES = {
     "Vertical efficient threat": "Vertical Efficiency",
     "Balanced efficiency-risk profile": "Mid-Range Volatility",
@@ -149,6 +162,45 @@ def _number(value: Any, digits: int = 1) -> float | None:
         return None if not math.isfinite(value) else round(value, digits)
     except (TypeError, ValueError):
         return None
+
+
+def historical_outcome_fields(row: Any) -> dict[str, Any]:
+    """Expose historical NFL results in stable, display-ready fields."""
+    get = row.get if hasattr(row, "get") else lambda key, default=None: default
+    y1_games = _number(get("nfl_games_y1"), 1) or 0.0
+    y1_ppg = _number(get("nfl_ppg_y1"), 1)
+    y1_points = _number(get("nfl_points_y1"), 1)
+    three_games = _number(get("future_3yr_games"), 1) or 0.0
+    three_ppg = _number(get("future_3yr_ppg"), 1)
+    three_ppr = _number(get("future_3yr_ppr"), 1)
+    three_year_complete = _truthy(get("future_3yr_complete"))
+    y1_observed = _truthy(get("nfl_entry_y1")) or y1_games > 0
+    three_observed = _truthy(get("nfl_entry_3yr")) or three_games > 0
+
+    if three_year_complete and three_observed:
+        status = "3YR NFL outcome"
+    elif three_observed:
+        status = "NFL outcome through available seasons"
+    elif y1_observed:
+        status = "NFL year 1 observed"
+    else:
+        status = "No NFL outcome"
+
+    y1_line = f"{y1_games:.0f} games · {y1_ppg:.1f} PPG" if y1_observed and y1_ppg is not None else "No rookie-season games"
+    y1_detail = f"{y1_points:.1f} PPR points" if y1_points is not None and y1_observed else "No rookie-season points"
+    three_line = f"{three_games:.0f} games · {three_ppg:.1f} PPG" if three_observed and three_ppg is not None else "No 3YR NFL sample"
+    if three_ppr is not None and three_observed:
+        three_detail = f"{three_ppr:.1f} PPR points · {'completed sample' if three_year_complete else 'through available seasons'}"
+    else:
+        three_detail = "No three-year points"
+    return {
+        "nfl_outcome_available": bool(y1_observed or three_observed),
+        "nfl_outcome_status": status,
+        "nfl_y1_outcome": y1_line,
+        "nfl_y1_outcome_detail": y1_detail,
+        "nfl_3yr_outcome": three_line,
+        "nfl_3yr_outcome_detail": three_detail,
+    }
 
 
 def _weekly_trend_label(change: Any, baseline: Any) -> str:
@@ -389,6 +441,7 @@ class ModelStore:
             self.active_model[key] = frame
         self.mock_draft_consensus = self._load_mock_draft_consensus()
         self._inactive_nfl_cache: dict[int, pd.DataFrame] = {}
+        self._nfl_roster_state_cache: dict[int, dict[str, dict[str, Any]]] = {}
         self._active_dynasty_cache: pd.DataFrame | None = None
         self._prospect_dynasty_cache: dict[tuple[int, str], pd.DataFrame] = {}
         self._manager_universe_cache: dict[tuple[int, str, int], pd.DataFrame] = {}
@@ -1501,6 +1554,111 @@ class ModelStore:
     def _dynasty_percentile(values: pd.Series) -> pd.Series:
         return values.rank(pct=True, method="average").mul(100.0)
 
+    @staticmethod
+    def _dynasty_format_scores(frame: pd.DataFrame) -> dict[str, pd.Series]:
+        """Apply a transparent QB scarcity overlay for the league format."""
+        raw = pd.to_numeric(frame["dynasty_value_points"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        positions = frame["position"].astype(str).str.upper()
+        qb_values = raw.loc[positions.eq("QB")].sort_values(ascending=False)
+
+        def replacement_value(rank: int) -> float:
+            if qb_values.empty:
+                return 0.0
+            index = min(max(rank - 1, 0), len(qb_values) - 1)
+            return float(qb_values.iloc[index])
+
+        sf_replacement = replacement_value(DYNASTY_FORMATS["superflex"]["qb_replacement_rank"])
+        one_qb_replacement = replacement_value(DYNASTY_FORMATS["1qb"]["qb_replacement_rank"])
+        scarcity_weight = 0.35
+        sf_excess = (raw - sf_replacement).clip(lower=0.0)
+        one_qb_excess = (raw - one_qb_replacement).clip(lower=0.0)
+        superflex = raw + np.where(positions.eq("QB"), scarcity_weight * sf_excess, 0.0)
+        one_qb = raw - np.where(positions.eq("QB"), scarcity_weight * one_qb_excess, 0.0)
+        return {
+            "superflex": pd.Series(superflex, index=frame.index, dtype=float),
+            "1qb": pd.Series(one_qb, index=frame.index, dtype=float).clip(lower=0.0),
+        }
+
+    @staticmethod
+    def _nfl_roster_state(status: Any, description: Any) -> dict[str, Any]:
+        """Translate weekly roster codes into dynasty-relevant availability states."""
+        code = str(status or "").upper().strip()
+        description_code = str(description or "").upper().strip()
+        if code == "CUT":
+            return {"state": "free_agent", "label": "free agent · cut", "value_factor": 0.50}
+        if code == "RET":
+            return {"state": "retired", "label": "retired", "value_factor": 0.05}
+        if code == "TRD":
+            return {"state": "traded", "label": "traded", "value_factor": 1.00}
+        if code == "RES":
+            return {"state": "reserve", "label": "reserve / injured", "value_factor": 0.90}
+        if code == "INA":
+            return {"state": "inactive", "label": "inactive", "value_factor": 0.90}
+        if code == "DEV":
+            return {"state": "developmental", "label": "developmental", "value_factor": 0.75}
+        if code == "EXE":
+            return {"state": "exempt", "label": "exempt", "value_factor": 0.80}
+        if code in {"TRC", "TRT"}:
+            return {"state": "transaction", "label": "transaction status", "value_factor": 0.85}
+        return {
+            "state": "active",
+            "label": "active",
+            "value_factor": 1.00,
+            "status_description_abbr": description_code,
+        }
+
+    def _latest_nfl_roster_states(self, season: int) -> dict[str, dict[str, Any]]:
+        if season in self._nfl_roster_state_cache:
+            return self._nfl_roster_state_cache[season]
+        path = NFL_WEEKLY_ROSTER_DIR / f"roster_weekly_{season}.parquet"
+        if not path.exists():
+            self._nfl_roster_state_cache[season] = {}
+            return {}
+        try:
+            roster = pd.read_parquet(
+                path,
+                columns=[
+                    "season", "week", "team", "position", "depth_chart_position",
+                    "status", "status_description_abbr", "gsis_id", "full_name", "game_type",
+                ],
+            )
+        except (FileNotFoundError, ValueError):
+            self._nfl_roster_state_cache[season] = {}
+            return {}
+        roster = roster[
+            pd.to_numeric(roster["season"], errors="coerce").eq(season)
+            & roster["game_type"].astype(str).str.upper().eq("REG")
+            & roster["position"].astype(str).str.upper().isin(DYNASTY_POSITIONS)
+        ].copy()
+        if roster.empty:
+            self._nfl_roster_state_cache[season] = {}
+            return {}
+        roster["nfl_gsis_id_key"] = roster["gsis_id"].map(_key)
+        roster["week"] = pd.to_numeric(roster["week"], errors="coerce").fillna(0)
+        status_priority = {"ACT": 5, "INA": 4, "RES": 3, "DEV": 2, "EXE": 2, "TRC": 1, "TRT": 1, "TRD": 1, "CUT": 0, "RET": 0}
+        roster["status_priority"] = roster["status"].map(status_priority).fillna(0)
+        latest = (
+            roster.sort_values(["nfl_gsis_id_key", "week", "status_priority"])
+            .drop_duplicates("nfl_gsis_id_key", keep="last")
+        )
+        states: dict[str, dict[str, Any]] = {}
+        for _, row in latest.iterrows():
+            player_id = str(row.get("nfl_gsis_id_key") or "")
+            if not player_id:
+                continue
+            state = self._nfl_roster_state(row.get("status"), row.get("status_description_abbr"))
+            state.update({
+                "status": str(row.get("status") or "").upper(),
+                "status_description_abbr": str(row.get("status_description_abbr") or "").upper(),
+                "team": str(row.get("team") or "").strip(),
+                "position": str(row.get("position") or "").upper(),
+                "depth_chart_position": str(row.get("depth_chart_position") or "").strip(),
+                "week": int(row.get("week") or 0),
+            })
+            states[player_id] = state
+        self._nfl_roster_state_cache[season] = states
+        return states
+
     def _inactive_nfl_dynasty_frame(self, active_season: int) -> pd.DataFrame:
         """Project recent NFL players missing from the latest weekly roster.
 
@@ -1531,6 +1689,7 @@ class ModelStore:
         candidate_ids = set(last_seen[last_seen.ge(active_season - 2)].index) - active_ids
         if not candidate_ids:
             return pd.DataFrame()
+        roster_states = self._latest_nfl_roster_states(active_season)
 
         metrics = self.active_model.get("metrics", {})
         smoothing = metrics.get("smoothing", {}) if isinstance(metrics, dict) else {}
@@ -1558,10 +1717,45 @@ class ModelStore:
             history = seasons[seasons["nfl_gsis_id_key"].eq(player_id)].sort_values("nfl_season")
             if history.empty:
                 continue
-            latest = history.iloc[-1]
+            current_trend = self.weekly_trends_by_player.get(player_id, {})
+            trend_season = pd.to_numeric(current_trend.get("season"), errors="coerce")
+            current_season_override: dict[str, Any] | None = None
+            if pd.notna(trend_season) and int(trend_season) == active_season and not history["nfl_season"].eq(active_season).any():
+                prior_latest = history.iloc[-1]
+                current_season_override = {
+                    "nfl_gsis_id": player_id,
+                    "nfl_gsis_id_key": player_id,
+                    "nfl_season": active_season,
+                    "nfl_roster_seen": True,
+                    "games_played_est": float(current_trend.get("season_games") or 0.0),
+                    "fantasy_points_full_ppr": float(current_trend.get("season_ppr") or 0.0),
+                    "nfl_teams": current_trend.get("team"),
+                    "nfl_position": current_trend.get("position"),
+                    "nfl_display_name": current_trend.get("athlete_name"),
+                    "rookie_season": prior_latest.get("rookie_season"),
+                    "draft_year": prior_latest.get("draft_year"),
+                    "draft_round": prior_latest.get("draft_round"),
+                    "draft_pick": prior_latest.get("draft_pick"),
+                    "college_player_id": prior_latest.get("college_player_id"),
+                }
+            latest = history.iloc[-1].copy()
+            if current_season_override:
+                for key, value in current_season_override.items():
+                    latest[key] = value
             position = str(latest.get("nfl_position") or "").upper()
             if position not in DYNASTY_POSITIONS:
                 continue
+            roster_state = roster_states.get(player_id, {
+                "state": "not_on_roster",
+                "label": "not on latest roster",
+                "value_factor": 0.60,
+                "status": "",
+                "status_description_abbr": "",
+                "team": "",
+                "position": position,
+                "depth_chart_position": "",
+                "week": None,
+            })
             rookie_season = pd.to_numeric(latest.get("rookie_season"), errors="coerce")
             if pd.isna(rookie_season):
                 rookie_season = pd.to_numeric(latest.get("draft_year"), errors="coerce")
@@ -1569,7 +1763,10 @@ class ModelStore:
             current_age = float(np.clip(current_age, 20.0, 40.0))
 
             season_rows = []
-            for _, season_row in history.iterrows():
+            projection_rows = [row for _, row in history.iterrows()]
+            if current_season_override:
+                projection_rows.append(pd.Series(current_season_override))
+            for season_row in projection_rows:
                 season = int(season_row["nfl_season"])
                 games = max(float(season_row["games_played_est"]), 0.0)
                 ppr = float(season_row["fantasy_points_full_ppr"])
@@ -1593,6 +1790,8 @@ class ModelStore:
             posterior_sd = likelihood_scale / np.sqrt(max(prior_games + weighted_games, 1.0))
             recent = history[history["nfl_season"].ge(active_season - 2)]
             recent_games = float(recent["games_played_est"].sum())
+            if current_season_override:
+                recent_games += float(current_season_override.get("games_played_est") or 0.0)
             availability_alpha = 2.0 + recent_games
             availability_beta = 2.0 + max(3.0 * regular_season_games - recent_games, 0.0)
             availability = availability_alpha / (availability_alpha + availability_beta)
@@ -1606,6 +1805,11 @@ class ModelStore:
                 future[f"predicted_y{horizon}_ppg"] = projected_ppg
                 future[f"predicted_y{horizon}_ppg_low"] = max(projected_ppg - 1.28 * posterior_sd, 0.0)
                 future[f"predicted_y{horizon}_ppg_high"] = projected_ppg + 1.28 * posterior_sd
+            status_value_factor = float(roster_state.get("value_factor", 1.0))
+            for horizon in (1, 2, 3):
+                future[f"predicted_y{horizon}"] *= status_value_factor
+                future[f"predicted_y{horizon}_low"] *= status_value_factor
+                future[f"predicted_y{horizon}_high"] *= status_value_factor
             value = sum(value_weights[horizon] * future[f"predicted_y{horizon}"] for horizon in (1, 2, 3))
             last_season = int(latest["nfl_season"])
             latest_games = float(latest["games_played_est"])
@@ -1619,7 +1823,7 @@ class ModelStore:
                 "asset_type": "nfl_player",
                 "athlete_name": latest.get("nfl_display_name") or latest.get("athlete_name") or player_id,
                 "position": position,
-                "team": latest.get("nfl_teams"),
+                "team": "FA" if roster_state.get("state") in {"free_agent", "retired", "not_on_roster"} else (roster_state.get("team") or latest.get("nfl_teams")),
                 "class_season": active_season,
                 "current_season": active_season,
                 "experience_years": max(active_season - float(rookie_season), 0.0) if pd.notna(rookie_season) else None,
@@ -1636,6 +1840,12 @@ class ModelStore:
                 "sample_reliability": min(weighted_games / max(prior_games + weighted_games, 1.0), 0.90),
                 "rate_value_points": sum(value_weights[horizon] * future[f"predicted_y{horizon}_ppg"] * regular_season_games for horizon in (1, 2, 3)),
                 "availability_value_factor": effective_availability,
+                "status_value_factor": status_value_factor,
+                "availability_state": roster_state.get("state"),
+                "roster_status": roster_state.get("status"),
+                "roster_status_description": roster_state.get("status_description_abbr"),
+                "roster_last_observed_week": roster_state.get("week"),
+                "depth_chart_position": roster_state.get("depth_chart_position"),
                 "availability_rate": availability,
                 "live_confidence": min(1.0, weighted_games / max(prior_games + weighted_games, 1.0)),
                 "age_curve_phase": "rising" if current_age < 25 else "declining" if current_age > 29 else "prime",
@@ -1647,7 +1857,7 @@ class ModelStore:
                 "dynasty_tier": "Watch",
                 "uncertainty_band": "High" if weighted_games >= 8 else "Very high",
                 "ceiling_grade": None,
-                "status": f"inactive · last observed {last_season}",
+                "status": f"{roster_state.get('label', 'not on latest roster')} · last observed {last_season}",
                 "source_model": "nfl_history_fallback",
                 "last_observed_season": last_season,
                 "active_now": False,
@@ -2188,6 +2398,9 @@ class ModelStore:
         except (TypeError, ValueError):
             metric_min = None
         asset_type = params.get("asset_type", "all").lower()
+        dynasty_format = str(params.get("format", params.get("dynasty_format", "superflex"))).lower()
+        if dynasty_format not in DYNASTY_FORMATS:
+            dynasty_format = "superflex"
         market_sources = [source.strip().lower() for source in str(params.get("market_sources", "")).split(",") if source.strip()]
         try:
             trend_window = 8 if int(params.get("trend_window", 4)) == 8 else 4
@@ -2227,15 +2440,26 @@ class ModelStore:
         frame["age_sort"] = numeric_column("current_age")
         frame["availability_sort"] = numeric_column("availability_rate")
 
-        frame["dynasty_value_points"] = pd.to_numeric(frame["dynasty_value_points"], errors="coerce").fillna(0.0).clip(lower=0.0)
-        frame["dynasty_grade"] = self._dynasty_percentile(frame["dynasty_value_points"]).round(1)
-        frame["dynasty_rank"] = frame["dynasty_value_points"].rank(method="first", ascending=False)
-        frame["position_rank"] = frame.groupby("position")["dynasty_value_points"].rank(method="first", ascending=False)
-        frame["dynasty_tier"] = pd.cut(
-            frame["dynasty_grade"], bins=[-np.inf, 50, 75, 90, np.inf],
-            labels=["Watch", "Solid", "Strong", "Elite"],
-        ).astype(str)
         frame["position"] = frame["position"].astype(str).str.upper()
+        frame["raw_dynasty_value_points"] = pd.to_numeric(frame["dynasty_value_points"], errors="coerce").fillna(0.0).clip(lower=0.0)
+        format_scores = self._dynasty_format_scores(frame)
+        for format_key, values in format_scores.items():
+            frame[f"dynasty_value_points_{format_key}"] = values
+            frame[f"dynasty_grade_{format_key}"] = self._dynasty_percentile(values).round(1)
+            frame[f"dynasty_rank_{format_key}"] = values.rank(method="first", ascending=False)
+            frame[f"position_rank_{format_key}"] = values.groupby(frame["position"]).rank(method="first", ascending=False)
+            frame[f"dynasty_tier_{format_key}"] = pd.cut(
+                frame[f"dynasty_grade_{format_key}"], bins=[-np.inf, 50, 75, 90, np.inf],
+                labels=["Watch", "Solid", "Strong", "Elite"],
+            ).astype(str)
+        frame["dynasty_value_points"] = format_scores[dynasty_format]
+        frame["dynasty_grade"] = frame[f"dynasty_grade_{dynasty_format}"]
+        frame["dynasty_rank"] = frame[f"dynasty_rank_{dynasty_format}"]
+        frame["position_rank"] = frame[f"position_rank_{dynasty_format}"]
+        frame["dynasty_tier"] = frame[f"dynasty_tier_{dynasty_format}"]
+        frame["dynasty_format"] = dynasty_format
+        frame["dynasty_format_label"] = DYNASTY_FORMATS[dynasty_format]["label"]
+        frame["format_value_adjustment"] = frame["dynasty_value_points"] - frame["raw_dynasty_value_points"]
         if position != "ALL":
             frame = frame[frame["position"].eq(position)]
         if asset_type in {"nfl_player", "nfl"}:
@@ -2260,7 +2484,10 @@ class ModelStore:
         if metric in metric_columns and metric_min is not None:
             frame = frame[pd.to_numeric(frame[metric_columns[metric]], errors="coerce").ge(metric_min)]
 
-        frame, market_summary = self._attach_market_comparisons(frame, market_sources)
+        if market_sources:
+            frame, market_summary = self._attach_market_comparisons(frame, market_sources)
+        else:
+            market_summary = {}
 
         if sort in {"value", "rank"}:
             frame = frame.sort_values(["dynasty_rank", "athlete_name"], ascending=[not ascending, True])
@@ -2331,6 +2558,10 @@ class ModelStore:
                 else "pre_draft_v5_expected_value"
             ),
             "prospects_included": include_prospects,
+            "dynasty_format": dynasty_format,
+            "dynasty_format_label": DYNASTY_FORMATS[dynasty_format]["label"],
+            "dynasty_format_note": DYNASTY_FORMATS[dynasty_format]["note"],
+            "qb_replacement_rank": DYNASTY_FORMATS[dynasty_format]["qb_replacement_rank"],
             "sort": sort,
             "direction": direction,
             "total_assets": int(len(frame)),
@@ -2342,13 +2573,12 @@ class ModelStore:
             "trend_window": trend_window,
             "trend_definition": self.weekly_trends_artifact.get("definition"),
         }
-        return {
+        payload = {
             "season": active_season,
             "prospect_season": prospect_season,
             "total": int(len(frame)),
             "rows": rows,
             "summary": _clean_record(summary),
-            "market": _clean_record(market_summary),
             "view_stats": _clean_record({
                 "avg_value": frame["dynasty_value_points"].mean(),
                 "avg_y1": pd.to_numeric(frame["predicted_y1"], errors="coerce").mean(),
@@ -2361,20 +2591,43 @@ class ModelStore:
                 "avg_recent_ppr": frame.get("trend_ppr_avg", pd.Series(dtype=float)).mean(),
             }),
         }
+        if market_summary:
+            payload["market"] = _clean_record(market_summary)
+        return payload
 
-    def dynasty_player(self, asset_id: str, asset_type: str, prospect_season: int = 2026, prospect_model: str = "pre_draft", trend_window: int = 4) -> dict[str, Any] | None:
+    def dynasty_player(self, asset_id: str, asset_type: str, prospect_season: int = 2026, prospect_model: str = "pre_draft", trend_window: int = 4, dynasty_format: str = "superflex") -> dict[str, Any] | None:
         if asset_type == "prospect":
             pipeline = "rolling" if self._rolling_prospect_dynasty_available(prospect_season, prospect_model) else "v5"
             return self.prospect(prospect_season, asset_id.split(":", 1)[-1], prospect_model, pipeline)
         gsis_id = asset_id.split(":", 1)[-1]
         board = self.active_model.get("board", pd.DataFrame())
-        if board.empty:
-            return None
-        row = board[board["nfl_gsis_id"].map(_key).eq(_key(gsis_id))]
+        row = board[board["nfl_gsis_id"].map(_key).eq(_key(gsis_id))] if not board.empty else pd.DataFrame()
+        if row.empty:
+            fallback_board = self._active_dynasty_frame()
+            row = fallback_board[fallback_board["asset_id"].astype(str).eq(str(asset_id))]
         if row.empty:
             return None
         detail_row = self._attach_nfl_birthday_fields(row.copy())
         record = _clean_record(detail_row.iloc[0].to_dict())
+        dynasty_format = dynasty_format.lower()
+        if dynasty_format not in DYNASTY_FORMATS:
+            dynasty_format = "superflex"
+        active_frame = self._active_dynasty_frame().copy()
+        if not active_frame.empty:
+            active_frame["position"] = active_frame["position"].astype(str).str.upper()
+            active_frame["dynasty_value_points"] = pd.to_numeric(active_frame["dynasty_value_points"], errors="coerce").fillna(0.0).clip(lower=0.0)
+            format_scores = self._dynasty_format_scores(active_frame)
+            selected = format_scores[dynasty_format]
+            active_frame["dynasty_value_points"] = selected
+            active_frame["dynasty_grade"] = self._dynasty_percentile(selected).round(1)
+            active_frame["dynasty_rank"] = selected.rank(method="first", ascending=False)
+            active_frame["position_rank"] = selected.groupby(active_frame["position"]).rank(method="first", ascending=False)
+            format_row = active_frame[active_frame["asset_id"].astype(str).eq(str(asset_id))]
+            if not format_row.empty:
+                for key in ("dynasty_value_points", "dynasty_grade", "dynasty_rank", "position_rank"):
+                    record[key] = _safe_value(format_row.iloc[0].get(key))
+                record["dynasty_format"] = dynasty_format
+                record["dynasty_format_label"] = DYNASTY_FORMATS[dynasty_format]["label"]
         trend_window = 8 if int(trend_window) == 8 else 4
         trend = self._weekly_trend_for_player(gsis_id)
         if trend:
@@ -2393,7 +2646,7 @@ class ModelStore:
                 "trend_role_label": role_label,
                 "trend_evaluation": _weekly_trend_evaluation(production_label, role_label),
             })
-        profile_id = _key(row.iloc[0].get("college_player_id"))
+        profile_id = _key(row.iloc[0].get("college_player_id") or row.iloc[0].get("profile_id"))
         return {
             "asset_type": "nfl_player",
             "player": record,
@@ -4050,11 +4303,22 @@ class ModelStore:
             "rank": "capital_board_rank" if capital_adjusted else "board_rank",
             "grade": "capital_adjusted_grade" if capital_adjusted else "historical_grade",
             "score": "capital_adjusted_score" if capital_adjusted else "primary_board_score_3yr",
-            "entry": "capital_adjusted_entry_3yr" if capital_adjusted else "probability_hgb_hurdle_entry_3yr", "rookie": "nfl_ppg_y1",
-            "three_year": "future_3yr_ppg", "position": "position", "name": "athlete_name", "draft": "draft_pick",
+            "entry": "capital_adjusted_entry_3yr" if capital_adjusted else "probability_hgb_hurdle_entry_3yr",
+            "production": "current_fp_per_game", "share": "current_team_opportunity_share",
+            "epa": "current_position_epa_per_play", "rookie": "nfl_ppg_y1", "y1_games": "nfl_games_y1",
+            "three_year": "future_3yr_ppg", "three_year_games": "future_3yr_games",
+            "current_nfl": "nfl_current_ppg",
+            "position": "position", "name": "athlete_name", "draft": "draft_pick",
         }
         sort_column = sort_columns.get(sort, "board_rank")
+        if sort == "current_nfl":
+            rows["_nfl_current_ppg"] = rows.apply(
+                lambda item: self.historical_in_progress_fields(item).get("nfl_current_ppg"), axis=1
+            )
+            sort_column = "_nfl_current_ppg"
         rows = rows.sort_values(sort_column, ascending=direction != "desc", na_position="last")
+        if "_nfl_current_ppg" in rows:
+            rows = rows.drop(columns=["_nfl_current_ppg"])
         if not self.headshots.empty and "player_id" in rows.columns:
             headshot_map = self.headshots.set_index("player_id_key")
             rows["player_id_key"] = rows["player_id"].map(_key)
@@ -4065,7 +4329,14 @@ class ModelStore:
             "classes": classes,
             "class_season": class_season,
             "total": int(len(rows)),
-            "rows": [_clean_record(row.to_dict()) for _, row in rows.head(1000).iterrows()],
+            "rows": [
+                _clean_record({
+                    **row.to_dict(),
+                    **historical_outcome_fields(row),
+                    **self.historical_in_progress_fields(row),
+                })
+                for _, row in rows.head(1000).iterrows()
+            ],
             "filters": {"position": position, "status": status, "sort": sort, "direction": direction, "q": search, "model": model_mode},
             "meta": meta,
             "model_mode": "capital_adjusted" if capital_adjusted else "pre_draft",
@@ -4073,6 +4344,105 @@ class ModelStore:
             "model_version": payload.get("model_version"),
             "ranking_rule": payload.get("ranking_rule"),
             "undrafted_rule": payload.get("undrafted_rule"),
+        })
+
+    def historical_in_progress_fields(self, row: Any) -> dict[str, Any]:
+        """Attach the current NFL season to a historical college player row."""
+        season = self.weekly_trends_artifact.get("season")
+        latest_week = self.weekly_trends_artifact.get("as_of_week")
+        empty = {
+            "nfl_current_available": False,
+            "nfl_current_season": season,
+            "nfl_current_latest_week": latest_week,
+            "nfl_current_last_observed_week": None,
+            "nfl_current_games": 0,
+            "nfl_current_ppr": 0.0,
+            "nfl_current_ppg": 0.0,
+            "nfl_current_trend": None,
+            "nfl_current_evaluation": None,
+        }
+        player_key = _key(row.get("player_id") if hasattr(row, "get") else None)
+        if not player_key or self.linkage.empty or "player_id_key" not in self.linkage:
+            return empty
+        linked = self.linkage[self.linkage["player_id_key"].eq(player_key)]
+        if linked.empty or "nfl_gsis_id" not in linked:
+            return empty
+        for nfl_id in linked["nfl_gsis_id"].dropna().tolist():
+            trend = self.weekly_trends_by_player.get(_key(nfl_id))
+            if not trend:
+                continue
+            return {
+                "nfl_current_available": True,
+                "nfl_current_player_id": trend.get("player_id"),
+                "nfl_current_team": trend.get("team"),
+                "nfl_current_season": trend.get("season", season),
+                "nfl_current_latest_week": trend.get("latest_week", latest_week),
+                "nfl_current_last_observed_week": trend.get("last_observed_week"),
+                "nfl_current_games": trend.get("season_games"),
+                "nfl_current_ppr": trend.get("season_ppr"),
+                "nfl_current_ppg": trend.get("season_ppg"),
+                "nfl_current_week_ppr": trend.get("current_week_ppr"),
+                "nfl_current_last4_ppg": trend.get("last4_ppr_avg"),
+                "nfl_current_trend": trend.get("production_trend"),
+                "nfl_current_evaluation": trend.get("trend_evaluation"),
+            }
+        return empty
+
+    def historical_rookie_profile(self, class_season: int, player_id: str, model_mode: str = "pre_draft") -> dict[str, Any] | None:
+        """Build the standard profile payload for a historical board row."""
+        raw_rows = self.historical_rookie_artifact.get("rows", []) if isinstance(self.historical_rookie_artifact, dict) else []
+        matching = [
+            row for row in raw_rows
+            if int(row.get("class_season", -1)) == int(class_season)
+            and _key(row.get("player_id")) == _key(player_id)
+        ]
+        if not matching:
+            return None
+        row = matching[0]
+        outcome = historical_outcome_fields(row)
+        current_nfl = self.historical_in_progress_fields(row)
+        record = _clean_record({**row, **outcome, **current_nfl})
+        capital_adjusted = str(model_mode).lower() in {"capital", "capital_adjusted", "post_draft"}
+        grade_value = record.get("capital_adjusted_grade") if capital_adjusted else record.get("historical_grade")
+        score_value = record.get("capital_adjusted_score") if capital_adjusted else record.get("primary_board_score_3yr")
+        record.update({
+            "is_snapshot_model": True,
+            "snapshot_label": f"Walk-forward {int(class_season) + 1} draft evaluation",
+            "fantasy_grade_active": grade_value,
+            "fantasy_grade_combined": grade_value,
+            "combined_board_score": score_value,
+            "board_signal": "Historical walk-forward result",
+            "primary_board_model": "historical_rookie_walk_forward",
+            "predicted_hgb_active_3yr": record.get("predicted_snapshot_expected_3yr"),
+            "predicted_hgb_hurdle_3yr": record.get("predicted_snapshot_expected_3yr"),
+            "predicted_hgb_ceiling_3yr": record.get("predicted_snapshot_ceiling_3yr"),
+            "probability_hgb_useful_y3": None,
+        })
+        profile = self.profile(str(player_id)) or {
+            "identity": {}, "college": [], "nfl": [], "career": {},
+        }
+        identity = dict(profile.get("identity") or {})
+        identity.update({
+            "player_id": record.get("player_id"),
+            "athlete_name": record.get("athlete_name"),
+            "school": record.get("school") or identity.get("school"),
+            "position": record.get("position"),
+            "headshot_url": record.get("headshot_url") or identity.get("headshot_url"),
+            "headshot_alt": record.get("headshot_alt") or identity.get("headshot_alt"),
+        })
+        profile["identity"] = identity
+        return _clean_record({
+            "historical": True,
+            "historical_class_season": int(class_season),
+            "season": int(class_season) + 1,
+            "pipeline": "historical",
+            "snapshot_stage": record.get("model_stage"),
+            "prospect": record,
+            "model": record,
+            "profile": profile,
+            "features": {},
+            "historical_outcomes": outcome,
+            "historical_current_nfl": current_nfl,
         })
 
     def prospect(
@@ -4501,6 +4871,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self._send_json(STORE.prospects_base(query))
             if path == "/api/historical-rookies":
                 return self._send_json(STORE.historical_rookie_board(query))
+            if path.startswith("/api/historical-rookie-profile/"):
+                parts = path.split("/")
+                if len(parts) >= 5:
+                    result = STORE.historical_rookie_profile(
+                        int(parts[3]),
+                        unquote(parts[4]),
+                        query.get("model", "pre_draft"),
+                    )
+                    return self._send_json(result or {"error": "historical player not found"}, 200 if result else 404)
             if path == "/api/dynasty":
                 return self._send_json(STORE.dynasty(query))
             if path == "/api/dynasty-base":
@@ -4530,6 +4909,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                     int(query.get("prospect_season", max(STORE.available_model_seasons or [2026]))),
                     query.get("prospect_model", "pre_draft"),
                     int(query.get("trend_window", 4)),
+                    query.get("format", "superflex"),
                 )
                 return self._send_json(result or {"error": "asset not found"}, 200 if result else 404)
             if path == "/api/players":

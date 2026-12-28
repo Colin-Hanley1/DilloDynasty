@@ -58,7 +58,7 @@ portable copy, and **Load JSON** restores a file later or on another browser.
 Picks can be entered as exact slots (for example `2027 R1.03`) or as early,
 mid, or late ranges for each round. The underlying model artifacts remain
 read-only. Pick values are intentionally a time-discounted round proxy until
-league-specific market data is added, and the current trade engine is a
+league-specific valuation input is added, and the current trade engine is a
 one-player-for-one-player starting point rather than a platform sync or
 automated offer system.
 
