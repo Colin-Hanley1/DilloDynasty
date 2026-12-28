@@ -506,6 +506,7 @@ body.drawer-open { overflow: hidden; }
   .rank-cell { font-size: 9px; }
   .rank-cell small { display: none; }
   .player-cell-inner { gap: 0; }
+  .prospect-table .player-cell .player-headshot { display: none; }
   .player-name-full { display: none !important; }
   .player-name-compact { display: block !important; }
   .player-cell-copy strong { font-size: 10px; }
