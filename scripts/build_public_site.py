@@ -127,14 +127,10 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
     exported_stages: list[str] = []
     latest_rows: list[dict] = []
     for stage in ("latest", "1", "2", "3", "4"):
-        payload = store.prospects({
+        payload = store.prospects_base({
             "season": str(score_season),
             "pipeline": "rolling",
             "snapshot_stage": stage,
-            "pool": "all",
-            "position": "ALL",
-            "sort": "position",
-            "direction": "asc",
         })
         if not payload.get("rows"):
             continue
@@ -143,15 +139,11 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         if stage == "latest":
             latest_rows = payload["rows"]
 
-    dynasty = store.dynasty({
+    dynasty = store.dynasty_base({
         "season": str(store.active_model.get("metrics", {}).get("as_of_season", 2025)),
         "prospect_season": str(score_season),
-        "include_prospects": "true",
         "prospect_model": "pre_draft",
         "market_sources": "dynastyprocess,fantasypros,fantasycalc,dynastynerds",
-        "position": "ALL",
-        "sort": "value",
-        "limit": "10000",
     })
     dynasty_season = dynasty.get("season", 2025)
     write_json(data_root / "dynasty" / f"{dynasty_season}-{score_season}.json", dynasty)

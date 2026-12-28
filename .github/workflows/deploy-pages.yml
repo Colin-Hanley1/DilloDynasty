@@ -32,6 +32,9 @@ jobs:
       - name: Build static public bundle
         run: python scripts/build_public_site.py --output dist --profile-limit 500
 
+      - name: Verify generated frontend matches source
+        run: python scripts/check_public_bundle.py --bundle dist
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 

@@ -96,6 +96,7 @@ a { color: inherit; }
 .player-cell-inner { display: flex; min-width: 0; align-items: center; gap: 9px; }
 .player-cell-copy { min-width: 0; }
 .player-cell-copy strong { display: block; overflow: hidden; color: var(--ink); font: 600 12px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+.player-name-compact { display: none !important; }
 .player-cell-copy span { display: block; margin-top: 3px; overflow: hidden; color: var(--muted); font: 8px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .player-cell-copy .player-age-line { color: var(--accent); }
 .player-headshot { display: grid; flex: 0 0 30px; width: 30px; height: 36px; place-items: center; overflow: hidden; border: 1px solid var(--line-dark); color: var(--muted); background: var(--subtle); font: 8px var(--mono); }
@@ -474,7 +475,8 @@ body.drawer-open { overflow: hidden; }
   .view-label strong { display: block; font-size: 14px; }
   .view-label > span { display: inline-block; margin: 5px 12px 0 0; }
   .view-panel { padding-top: 10px; }
-  .board-controls, .query-row, .filter-strip { grid-template-columns: 1fr; }
+  .board-controls, .query-row, .filter-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .control-search, .search-field { grid-column: 1 / -1; }
   .control-block, .filter-strip label { min-height: 56px; padding: 9px 10px; }
   .control-block select, .control-block input, .filter-strip select, .filter-strip input { min-height: 28px; font-size: 11px; }
   .board-grid { margin-top: 10px; }
@@ -483,8 +485,8 @@ body.drawer-open { overflow: hidden; }
   .table-scroll-note { display: inline; color: var(--faint); font: 7px var(--mono); }
   .table-shell, .archive-table-shell { max-height: calc(100dvh - 215px); overflow: auto; border-right: 1px solid var(--line-dark); border-left: 1px solid var(--line-dark); -webkit-overflow-scrolling: touch; overscroll-behavior: contain; scrollbar-color: var(--line-dark) var(--subtle); }
   .prospect-table, .archive-table, .dynasty-table { display: table; width: max-content; min-width: 0; table-layout: fixed; }
-  .rolling-table { min-width: 1260px; }
-  .dynasty-table { min-width: 1450px; }
+  .rolling-table { min-width: 1120px; }
+  .dynasty-table { min-width: 1280px; }
   .archive-table { min-width: 700px; }
   .prospect-table thead, .archive-table thead, .dynasty-table thead { display: table-header-group; }
   .prospect-table tbody, .archive-table tbody, .dynasty-table tbody { display: table-row-group; }
@@ -493,7 +495,7 @@ body.drawer-open { overflow: hidden; }
   .prospect-table td::before, .archive-table td::before, .dynasty-table td::before { display: none; }
   .prospect-table th, .archive-table th, .dynasty-table th { position: sticky; top: 0; z-index: 20; padding: 7px 5px; }
   .prospect-table th:first-child, .prospect-table td:first-child, .dynasty-table th:first-child, .dynasty-table td:first-child { left: 0; width: 43px; }
-  .prospect-table th:nth-child(2), .prospect-table td:nth-child(2), .dynasty-table th:nth-child(2), .dynasty-table td:nth-child(2) { left: 43px; width: 142px; }
+  .prospect-table th:nth-child(2), .prospect-table td:nth-child(2), .dynasty-table th:nth-child(2), .dynasty-table td:nth-child(2) { left: 43px; width: 128px; }
   .prospect-table thead th:first-child, .prospect-table thead th:nth-child(2), .dynasty-table thead th:first-child, .dynasty-table thead th:nth-child(2) { z-index: 24; }
   .prospect-table tbody td:first-child, .prospect-table tbody td:nth-child(2), .dynasty-table tbody td:first-child, .dynasty-table tbody td:nth-child(2) { z-index: 3; }
   .archive-table th:first-child, .archive-table td:first-child { position: sticky; left: 0; width: 178px; z-index: 3; }
@@ -503,8 +505,9 @@ body.drawer-open { overflow: hidden; }
   .rolling-table td small { margin-top: 1px; font-size: 6px; line-height: 1.15; }
   .rank-cell { font-size: 9px; }
   .rank-cell small { display: none; }
-  .player-cell-inner { gap: 6px; }
-  .player-headshot { flex-basis: 24px; width: 24px; height: 28px; }
+  .player-cell-inner { gap: 0; }
+  .player-name-full { display: none !important; }
+  .player-name-compact { display: block !important; }
   .player-cell-copy strong { font-size: 10px; }
   .player-cell-copy span { margin-top: 1px; font-size: 7px; }
   .player-cell-copy small { display: none; }

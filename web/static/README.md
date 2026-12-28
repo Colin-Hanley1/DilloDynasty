@@ -1,8 +1,13 @@
 # DynastyModel scouting lab
 
-The local app is backed by the Python server. The public GitHub Pages build is
-generated with `python3 scripts/build_public_site.py`; it uses the same
-frontend in static-data mode and does not require a running Python API.
+The local app uses the Python server for model/data assembly and the frontend
+in `web/static/`. The public GitHub Pages build is generated with
+`python3 scripts/build_public_site.py`; it copies that same frontend into
+`dist/` and uses static-data mode, so it does not require a running Python API.
+
+Edit `web/static/` for frontend changes. Do not hand-edit `dist/`; it is
+generated output. The Pages workflow runs `scripts/check_public_bundle.py` after
+the build so stale frontend files fail deployment instead of silently drifting.
 
 Run from the repository root:
 

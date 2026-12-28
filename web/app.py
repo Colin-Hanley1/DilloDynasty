@@ -2135,6 +2135,28 @@ class ModelStore:
         }
         return out, summary
 
+    def dynasty_base(self, params: dict[str, str]) -> dict[str, Any]:
+        """Return the complete dynasty dataset before table-view transforms.
+
+        The browser owns table filtering, sorting, and view-relative ranks in
+        both the local app and the static Pages build. Python remains the
+        source of truth for model calculations and data joins, but it should
+        not produce a second, subtly different table implementation here.
+        """
+        base_params = dict(params)
+        base_params.update({
+            "include_prospects": "true",
+            "asset_type": "all",
+            "position": "ALL",
+            "q": "",
+            "metric": "",
+            "metric_min": "",
+            "sort": "value",
+            "direction": "desc",
+            "limit": "10000",
+        })
+        return self.dynasty(base_params)
+
     def dynasty(self, params: dict[str, str]) -> dict[str, Any]:
         active_board = self.active_model.get("board", pd.DataFrame())
         metrics = self.active_model.get("metrics", {})
@@ -3672,6 +3694,27 @@ class ModelStore:
             "warnings": warnings[:25],
         })
 
+    def prospects_base(self, params: dict[str, str]) -> dict[str, Any]:
+        """Return the complete prospect dataset before table-view transforms."""
+        base_params = dict(params)
+        base_params.update({
+            "pool": "all",
+            "boarded_only": "false",
+            "position": "ALL",
+            "tier": "ALL",
+            "q": "",
+            "metric": "",
+            "metric_min": "",
+            "volume_field": "",
+            "volume_min": "",
+            # This is the one prospects sort path that intentionally returns
+            # the complete prediction pool instead of the normal 500-row view.
+            "sort": "position",
+            "direction": "asc",
+            "limit": "10000",
+        })
+        return self.prospects(base_params)
+
     def prospects(self, params: dict[str, str]) -> dict[str, Any]:
         default_season = max(self.available_model_seasons or [2026])
         try:
@@ -4454,10 +4497,14 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self._send_json(STORE.model_summary(season, query.get("model", "pre_draft")))
             if path == "/api/prospects":
                 return self._send_json(STORE.prospects(query))
+            if path == "/api/prospects-base":
+                return self._send_json(STORE.prospects_base(query))
             if path == "/api/historical-rookies":
                 return self._send_json(STORE.historical_rookie_board(query))
             if path == "/api/dynasty":
                 return self._send_json(STORE.dynasty(query))
+            if path == "/api/dynasty-base":
+                return self._send_json(STORE.dynasty_base(query))
             if path == "/api/market-sources":
                 return self._send_json(STORE.market_source_status())
             if path == "/api/league-state":

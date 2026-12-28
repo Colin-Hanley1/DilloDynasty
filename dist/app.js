@@ -122,6 +122,22 @@ function playerInitials(name) {
   return parts.length === 1 ? parts[0].slice(0, 2).toUpperCase() : `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+function abbreviatedPlayerName(name) {
+  const parts = String(name || "Unknown player").trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return parts[0] || "Unknown player";
+  const suffixes = new Set(["jr", "sr", "ii", "iii", "iv", "v"]);
+  const suffix = suffixes.has(parts.at(-1).replace(/\./g, "").toLowerCase()) ? parts.pop() : "";
+  const first = parts.shift();
+  const last = parts.join(" ");
+  const initial = first.includes(".") ? first : `${first[0]}.`;
+  return `${initial} ${last}${suffix ? ` ${suffix}` : ""}`;
+}
+
+function tablePlayerName(name) {
+  const full = String(name || "Unknown player").trim() || "Unknown player";
+  return `<strong class="player-name-full" title="${html(full)}">${html(full)}</strong><strong class="player-name-compact" title="${html(full)}">${html(abbreviatedPlayerName(full))}</strong>`;
+}
+
 function playerHeadshot(player, className = "player-headshot") {
   const name = player?.headshot_alt || player?.athlete_name || "Player";
   const url = String(player?.headshot_url || "").trim();
@@ -434,7 +450,11 @@ function staticDynastyPayload(base, url) {
   } else {
     rows.sort((a, b) => staticCompare(a[sortColumns[sort] || "dynasty_value_points"], b[sortColumns[sort] || "dynasty_value_points"], ascending));
   }
-  const summary = { ...(base.summary || {}), trend_window: trendWindow };
+  const summary = {
+    ...(base.summary || {}),
+    prospects_included: includeProspects,
+    trend_window: trendWindow,
+  };
   const viewStats = {
     ...(base.view_stats || {}),
     tracked_players: rows.filter((row) => truthy(row.weekly_trend_available)).length,
@@ -560,12 +580,68 @@ async function staticRequest(path, options = {}) {
   throw new Error("This public build does not expose that workspace endpoint.");
 }
 
-async function request(path, options = {}) {
-  if (staticSite) return staticRequest(path, options);
+// The local server and the GitHub Pages build intentionally share this view
+// layer. Local-only base endpoints provide the same unfiltered model payloads
+// that the static build exports, so table filters/sorts/ranks cannot drift by
+// environment. Keep these responses cached for the browser session: changing
+// a table control should not re-run the expensive Python model assembly.
+const localBaseCache = new Map();
+
+async function fetchJSON(path, options = {}) {
   const response = await fetch(path, options);
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || "Request failed.");
   return payload;
+}
+
+function localBaseURL(pathname, sourceURL, names, overrides = {}) {
+  const baseURL = new URL(pathname, window.location.href);
+  names.forEach((name) => {
+    const value = sourceURL.searchParams.get(name);
+    if (value !== null && value !== "") baseURL.searchParams.set(name, value);
+  });
+  Object.entries(overrides).forEach(([name, value]) => {
+    if (value === null || value === undefined || value === "") baseURL.searchParams.delete(name);
+    else baseURL.searchParams.set(name, String(value));
+  });
+  return baseURL;
+}
+
+async function localBaseJSON(url) {
+  const key = `${url.pathname}?${url.searchParams.toString()}`;
+  if (!localBaseCache.has(key)) {
+    localBaseCache.set(key, fetchJSON(key).catch((error) => {
+      localBaseCache.delete(key);
+      throw error;
+    }));
+  }
+  return localBaseCache.get(key);
+}
+
+async function request(path, options = {}) {
+  if (staticSite) return staticRequest(path, options);
+  const method = String(options.method || "GET").toUpperCase();
+  if (method === "GET") {
+    const url = new URL(path, window.location.href);
+    if (url.pathname === "/api/prospects") {
+      const baseURL = localBaseURL(
+        "/api/prospects-base",
+        url,
+        ["season", "pipeline", "snapshot_stage", "model"],
+      );
+      return staticProspectPayload(await localBaseJSON(baseURL), url);
+    }
+    if (url.pathname === "/api/dynasty") {
+      const baseURL = localBaseURL(
+        "/api/dynasty-base",
+        url,
+        ["season", "prospect_season", "prospect_model", "market_sources"],
+        { include_prospects: "true", trend_window: "4" },
+      );
+      return staticDynastyPayload(await localBaseJSON(baseURL), url);
+    }
+  }
+  return fetchJSON(path, options);
 }
 
 function showToast(message) {
@@ -792,7 +868,7 @@ function prospectTableRow(player) {
     : `${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected fantasy points / game · ${grade(player.fantasy_grade_ceiling)} upside`;
   return `<tr class="prospect-row" data-prospect-id="${html(player.player_id)}" data-prospect-season="${html(player.class_season || state.prospectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>${player.board_rank ? `#${number(player.board_rank)}` : "—"}</strong><small>${player.active_rank ? `A${number(player.active_rank)}` : "not ranked"}</small></td>
-    <td class="player-cell" data-label="Prospect"><div class="player-cell-inner">${playerHeadshot(player)}<div class="player-cell-copy"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><span class="player-age-line">age ${html(prospectAge(player))} · ${html(experience)}</span><small>${html(player.profile_cluster || "no profile cluster")} ${rowFlagMarkup(player)}</small></div></div></td>
+    <td class="player-cell" data-label="Prospect"><div class="player-cell-inner"><div class="player-cell-copy">${tablePlayerName(player.athlete_name)}<span>${html(player.school || "Unknown school")}</span><span class="player-age-line">age ${html(prospectAge(player))} · ${html(experience)}</span><small>${html(player.profile_cluster || "no profile cluster")} ${rowFlagMarkup(player)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(player.position)}</b></td>
     <td class="snapshot-cell" data-label="Snapshot"><strong>${stage}</strong><small>${html(player.snapshot_label || "current snapshot")}</small></td>
     <td class="production-cell" data-label="Production"><strong>${number(player.current_fp_per_game, 1)} FP/G</strong><small>${prospectProductionLine(player)}</small><small>${number(player.career_fp_per_game, 1)} career · ${number(player.current_games)} games</small></td>
@@ -1068,7 +1144,7 @@ function dynastyTableRow(asset, marketSources = []) {
     : "";
   return `<tr class="prospect-row dynasty-row" data-dynasty-id="${html(asset.asset_id)}" data-dynasty-type="${html(asset.asset_type)}" data-profile-id="${html(detailId || "")}" data-dynasty-season="${html(asset.class_season || state.dynastyProspectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>#${number(asset.dynasty_rank)}</strong><small>${html(asset.position)} ${number(asset.position_rank)}</small></td>
-    <td class="player-cell" data-label="Player / team"><div class="player-cell-inner">${playerHeadshot(asset)}<div class="player-cell-copy"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${calendarYear(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></div></div></td>
+    <td class="player-cell" data-label="Player / team"><div class="player-cell-inner"><div class="player-cell-copy">${tablePlayerName(asset.athlete_name)}<span>${html(asset.team || "Unknown team")} · ${prospect ? `${calendarYear(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(asset.position)}</b></td>
     <td class="score-cell dynasty-advanced-cell" data-label="Age"><strong>${number(asset.current_age, 1)}</strong><small>${html(asset.age_curve_phase || "—")}</small></td>
     <td class="score-cell dynasty-advanced-cell" data-label="Availability"><strong>${percent(asset.availability_rate)}</strong><small>${number(asset.posterior_effective_games, 0)} effective games</small></td>

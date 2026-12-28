@@ -6,15 +6,16 @@ The local app is still available with:
 python3 web/app.py
 ```
 
-The public build is a read-only static export. It copies `web/static`, writes
-derived JSON under `data/`, and switches the browser to client-side filtering
-and sorting:
+The public build is a read-only static export. `web/app.py` is the local model
+and data service; `web/static/` is the single frontend source for both the
+local app and GitHub Pages. The build copies that frontend, writes derived JSON
+under `data/`, and switches the browser to client-side filtering and sorting:
 
 ```bash
 python3 scripts/build_public_site.py --output dist --profile-limit 500
 ```
 
-`dist/` is the deployable Pages artifact. It contains the rolling board,
+`dist/` is generated output, not a second frontend to edit. It contains the rolling board,
 player profiles for the top 500 board ranks, a lightweight profile fallback for
 the rest of the board, dynasty rows, archive rows, and the methodology page.
 Raw parquet files and local league state are not copied into the public bundle.
@@ -27,7 +28,8 @@ Raw parquet files and local league state are not copied into the public bundle.
 4. Add a custom domain in Pages settings if desired.
 
 The workflow in `.github/workflows/deploy-pages.yml` rebuilds the derived
-bundle and publishes it with the official Pages deployment actions. The
+bundle from `web/app.py` and `web/static/`, checks that the generated frontend
+matches its source, and publishes it with the official Pages deployment actions. The
 Manager workspace is intentionally hidden in the static build; it remains a
 browser-local tool in the local app until a real user-data backend is added.
 
