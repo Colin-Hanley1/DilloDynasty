@@ -207,6 +207,7 @@ class ModelStore:
 
         self.headshots = self._load_headshots()
         self.nfl_headshots = self._load_nfl_headshots()
+        self.nfl_birthdays = self._load_nfl_birthdays()
         self.birthdays = self._load_birthdays()
         headshot_map = self.headshots.set_index("player_id_key") if not self.headshots.empty else pd.DataFrame()
         if not headshot_map.empty:
@@ -448,6 +449,26 @@ class ModelStore:
             "nfl_gsis_id_key", "headshot_url", "headshot_alt"
         ]].reset_index(drop=True)
 
+    @staticmethod
+    def _load_nfl_birthdays() -> pd.DataFrame:
+        """Load NFL birth dates keyed by the stable GSIS player ID."""
+        try:
+            frame = pd.read_parquet(
+                NFL_PLAYERS_PATH,
+                columns=["gsis_id", "birth_date"],
+            )
+        except (FileNotFoundError, ValueError):
+            return pd.DataFrame(columns=["nfl_gsis_id_key", "date_of_birth"])
+        frame = frame.copy()
+        frame["nfl_gsis_id_key"] = frame["gsis_id"].map(_key)
+        frame["date_of_birth"] = pd.to_datetime(frame["birth_date"], errors="coerce", utc=True)
+        frame = frame[
+            frame["nfl_gsis_id_key"].ne("") & frame["date_of_birth"].notna()
+        ]
+        return frame.drop_duplicates("nfl_gsis_id_key", keep="last")[[
+            "nfl_gsis_id_key", "date_of_birth"
+        ]].reset_index(drop=True)
+
     def _attach_nfl_headshots(self, frame: pd.DataFrame) -> pd.DataFrame:
         if frame.empty or "nfl_gsis_id" not in frame.columns or self.nfl_headshots.empty:
             return frame.copy()
@@ -456,6 +477,37 @@ class ModelStore:
         keys = out["nfl_gsis_id"].map(_key)
         out["headshot_url"] = keys.map(nfl_map["headshot_url"])
         out["headshot_alt"] = keys.map(nfl_map["headshot_alt"])
+        return out
+
+    def _attach_nfl_birthday_fields(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Replace model age estimates with exact age from the NFL birth date."""
+        if frame.empty or "nfl_gsis_id" not in frame.columns:
+            return frame.copy()
+        out = frame.copy()
+        keys = out["nfl_gsis_id"].map(_key)
+        birthday = pd.Series(pd.NaT, index=out.index, dtype="datetime64[ns, UTC]")
+        if not self.nfl_birthdays.empty:
+            birthday_map = self.nfl_birthdays.set_index("nfl_gsis_id_key")
+            birthday = keys.map(birthday_map["date_of_birth"])
+        existing_birthday = (
+            pd.to_datetime(out["date_of_birth"], errors="coerce", utc=True)
+            if "date_of_birth" in out
+            else pd.Series(pd.NaT, index=out.index, dtype="datetime64[ns, UTC]")
+        )
+        out["date_of_birth"] = birthday.combine_first(existing_birthday)
+
+        # The display value is current age, not the model's mid-season age
+        # approximation. Keeping the calculation here also makes the table,
+        # profile, and static GitHub Pages export use the same as-of date.
+        as_of = pd.Timestamp.now(tz="UTC").normalize()
+        exact_age = (as_of - out["date_of_birth"]).dt.days.div(365.2425).round(1)
+        existing_age = pd.to_numeric(out.get("current_age"), errors="coerce")
+        out["current_age"] = exact_age.combine_first(existing_age).round(1)
+        out["age_as_of"] = as_of.strftime("%Y-%m-%d")
+        out["age_source"] = np.where(
+            exact_age.notna(), "nflverse birth date", "estimated from rookie season"
+        )
+        out["age_is_estimated"] = exact_age.isna()
         return out
 
     @staticmethod
@@ -1562,6 +1614,7 @@ class ModelStore:
             college_id = link.iloc[0].get("college_player_id") if not link.empty else None
             rows.append({
                 "asset_id": f"nfl:{player_id}",
+                "nfl_gsis_id": player_id,
                 "profile_id": _key(college_id),
                 "asset_type": "nfl_player",
                 "athlete_name": latest.get("nfl_display_name") or latest.get("athlete_name") or player_id,
@@ -1606,6 +1659,7 @@ class ModelStore:
             keys = result["asset_id"].astype(str).str.replace(r"^nfl:", "", regex=True)
             result["headshot_url"] = keys.map(nfl_map["headshot_url"])
             result["headshot_alt"] = keys.map(nfl_map["headshot_alt"])
+        result = self._attach_nfl_birthday_fields(result)
         self._inactive_nfl_cache[active_season] = result
         return result.copy()
 
@@ -1620,6 +1674,7 @@ class ModelStore:
             return self._active_dynasty_cache.copy()
         out = pd.DataFrame(index=board.index)
         out["asset_id"] = "nfl:" + board["nfl_gsis_id"].map(_key)
+        out["nfl_gsis_id"] = board["nfl_gsis_id"]
         out["profile_id"] = board["college_player_id"].map(_key)
         out["asset_type"] = "nfl_player"
         out["athlete_name"] = board["athlete_name"]
@@ -1673,6 +1728,7 @@ class ModelStore:
                 out.reset_index(drop=True).dropna(axis=1, how="all"),
                 fallback.dropna(axis=1, how="all"),
             ], ignore_index=True, sort=False)
+        out = self._attach_nfl_birthday_fields(out)
         out["position"] = out["position"].astype(str).str.upper()
         out["position_grade"] = out.groupby("position")["dynasty_value_points"].rank(pct=True).mul(100.0)
         self._active_dynasty_cache = out.reset_index(drop=True)
@@ -2097,6 +2153,13 @@ class ModelStore:
         position = params.get("position", "ALL").upper()
         search = params.get("q", "").strip().lower()
         sort = params.get("sort", "value").lower()
+        direction = params.get("direction", "").lower()
+        default_sort_directions = {
+            "age": "asc", "position": "asc", "name": "asc", "consistency": "asc",
+        }
+        if direction not in {"asc", "desc"}:
+            direction = default_sort_directions.get(sort, "desc")
+        ascending = direction == "asc"
         metric = params.get("metric", "").lower()
         try:
             metric_min = float(params.get("metric_min", "")) if params.get("metric_min", "") not in {None, ""} else None
@@ -2164,7 +2227,9 @@ class ModelStore:
         metric_columns = {
             "current_ppr": "current_ppr_per_game",
             "trend_ppr": "recent_ppr_per_game",
+            "trend_delta": "trend_ppr_delta",
             "role": "recent_role_per_week",
+            "role_delta": "trend_role_delta",
             "availability": "availability_sort",
             "value": "dynasty_value_points",
             "y1": "predicted_y1",
@@ -2176,45 +2241,49 @@ class ModelStore:
         frame, market_summary = self._attach_market_comparisons(frame, market_sources)
 
         if sort in {"value", "rank"}:
-            frame = frame.sort_values(["dynasty_rank", "athlete_name"], ascending=[True, True])
+            frame = frame.sort_values(["dynasty_rank", "athlete_name"], ascending=[not ascending, True])
         elif sort == "grade":
-            frame = frame.sort_values("dynasty_grade", ascending=False, na_position="last")
+            frame = frame.sort_values("dynasty_grade", ascending=ascending, na_position="last")
         elif sort == "y1":
-            frame = frame.sort_values("predicted_y1", ascending=False, na_position="last")
+            frame = frame.sort_values("predicted_y1", ascending=ascending, na_position="last")
         elif sort == "y2":
-            frame = frame.sort_values("predicted_y2", ascending=False, na_position="last")
+            frame = frame.sort_values("predicted_y2", ascending=ascending, na_position="last")
         elif sort == "y3":
-            frame = frame.sort_values("predicted_y3", ascending=False, na_position="last")
+            frame = frame.sort_values("predicted_y3", ascending=ascending, na_position="last")
         elif sort == "current_ppr":
-            frame = frame.sort_values("current_ppr_per_game", ascending=False, na_position="last")
+            frame = frame.sort_values("current_ppr_per_game", ascending=ascending, na_position="last")
         elif sort == "trend_ppr":
-            frame = frame.sort_values("recent_ppr_per_game", ascending=False, na_position="last")
+            frame = frame.sort_values("recent_ppr_per_game", ascending=ascending, na_position="last")
+        elif sort == "trend_delta":
+            frame = frame.sort_values("trend_ppr_delta", ascending=ascending, na_position="last")
         elif sort == "role":
-            frame = frame.sort_values("recent_role_per_week", ascending=False, na_position="last")
+            frame = frame.sort_values("recent_role_per_week", ascending=ascending, na_position="last")
+        elif sort == "role_delta":
+            frame = frame.sort_values("trend_role_delta", ascending=ascending, na_position="last")
         elif sort == "age":
-            frame = frame.sort_values("age_sort", ascending=True, na_position="last")
+            frame = frame.sort_values("age_sort", ascending=ascending, na_position="last")
         elif sort == "availability":
-            frame = frame.sort_values("availability_sort", ascending=False, na_position="last")
+            frame = frame.sort_values("availability_sort", ascending=ascending, na_position="last")
         elif sort == "ceiling":
-            frame = frame.sort_values("ceiling_grade", ascending=False, na_position="last")
+            frame = frame.sort_values("ceiling_grade", ascending=ascending, na_position="last")
         elif sort == "position":
-            frame = frame.sort_values(["position", "dynasty_rank"], ascending=[True, True])
+            frame = frame.sort_values(["position", "dynasty_rank"], ascending=[ascending, True])
         elif sort == "name":
-            frame = frame.sort_values("athlete_name", ascending=True, na_position="last")
+            frame = frame.sort_values("athlete_name", ascending=ascending, na_position="last")
         elif sort == "trend":
-            frame = frame.sort_values(["trend_score", "dynasty_rank"], ascending=[False, True], na_position="last")
+            frame = frame.sort_values(["trend_score", "dynasty_rank"], ascending=[ascending, True], na_position="last")
         elif sort == "recent":
-            frame = frame.sort_values("trend_ppr_avg", ascending=False, na_position="last")
+            frame = frame.sort_values("trend_ppr_avg", ascending=ascending, na_position="last")
         elif sort == "role":
-            frame = frame.sort_values("trend_role_delta", ascending=False, na_position="last")
+            frame = frame.sort_values("trend_role_delta", ascending=ascending, na_position="last")
         elif sort == "consistency":
-            frame = frame.sort_values("trend_weekly_sd", ascending=True, na_position="last")
+            frame = frame.sort_values("trend_weekly_sd", ascending=ascending, na_position="last")
         elif sort == "market_average" and "market_average_rank" in frame.columns:
-            frame = frame.sort_values("market_average_rank", ascending=True, na_position="last")
+            frame = frame.sort_values("market_average_rank", ascending=ascending, na_position="last")
         elif sort.startswith("market_") and sort.removeprefix("market_") in MARKET_SOURCE_DEFINITIONS:
             source = sort.removeprefix("market_")
             if f"market_{source}_rank" in frame.columns:
-                frame = frame.sort_values(f"market_{source}_rank", ascending=True, na_position="last")
+                frame = frame.sort_values(f"market_{source}_rank", ascending=ascending, na_position="last")
 
         try:
             limit = min(max(int(params.get("limit", 1000)), 1), 10000)
@@ -2240,6 +2309,8 @@ class ModelStore:
                 else "pre_draft_v5_expected_value"
             ),
             "prospects_included": include_prospects,
+            "sort": sort,
+            "direction": direction,
             "total_assets": int(len(frame)),
             "nfl_players": int(frame["asset_type"].eq("nfl_player").sum()),
             "prospects": int(frame["asset_type"].eq("prospect").sum()),
@@ -2280,7 +2351,8 @@ class ModelStore:
         row = board[board["nfl_gsis_id"].map(_key).eq(_key(gsis_id))]
         if row.empty:
             return None
-        record = _clean_record(row.iloc[0].to_dict())
+        detail_row = self._attach_nfl_birthday_fields(row.copy())
+        record = _clean_record(detail_row.iloc[0].to_dict())
         trend_window = 8 if int(trend_window) == 8 else 4
         trend = self._weekly_trend_for_player(gsis_id)
         if trend:

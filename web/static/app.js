@@ -61,6 +61,7 @@ const state = {
   dynastyPosition: "ALL",
   dynastyTrendWindow: "4",
   dynastySort: "value",
+  dynastySortDirection: "desc",
   dynastyMetric: "",
   dynastyMetricMin: "",
   dynastySearch: "",
@@ -373,6 +374,13 @@ function staticDynastyPayload(base, url) {
   const position = (params.get("position") || "ALL").toUpperCase();
   const search = (params.get("q") || "").trim().toLowerCase();
   const sort = params.get("sort") || "value";
+  const requestedDirection = (params.get("direction") || "").toLowerCase();
+  const direction = ["asc", "desc"].includes(requestedDirection)
+    ? requestedDirection
+    : defaultDynastySortDirection(sort);
+  const ascending = direction === "asc";
+  const metric = (params.get("metric") || "").toLowerCase();
+  const metricMin = params.get("metric_min") === "" ? null : Number(params.get("metric_min"));
   const trendWindow = Number(params.get("trend_window")) === 8 ? 8 : 4;
   const suffix = String(trendWindow);
   const weeklyTrendLabel = (change, baseline) => {
@@ -400,13 +408,32 @@ function staticDynastyPayload(base, url) {
   let rows = (base.rows || []).filter((row) => includeProspects || row.asset_type !== "prospect").map(remapTrend);
   if (position !== "ALL") rows = rows.filter((row) => String(row.position || "").toUpperCase() === position);
   if (search) rows = rows.filter((row) => `${row.athlete_name || ""} ${row.team_name || row.school || ""}`.toLowerCase().includes(search));
-  const sortColumns = { y1: "predicted_y1", recent: "trend_ppr_avg", role: "trend_role_delta", consistency: "trend_weekly_sd", trend: "trend_score", value: "dynasty_value_points", ceiling: "prospect_ceiling", market_average: "market_average_rank", position: "position", name: "athlete_name" };
+  const sortColumns = {
+    value: "dynasty_value_points", grade: "dynasty_grade", current_ppr: "current_ppr_per_game", trend_ppr: "trend_ppr_avg",
+    trend_delta: "trend_ppr_delta", role: "trend_role_avg", role_delta: "trend_role_delta", age: "current_age",
+    availability: "availability_rate", y1: "predicted_y1", y2: "predicted_y2", y3: "predicted_y3",
+    recent: "trend_ppr_avg", consistency: "trend_weekly_sd", trend: "trend_score", ceiling: "prospect_ceiling",
+    market_average: "market_average_rank", position: "position", name: "athlete_name",
+  };
+  const metricColumns = {
+    current_ppr: "current_ppr_per_game", trend_ppr: "trend_ppr_avg", trend_delta: "trend_ppr_delta",
+    role: "trend_role_avg", role_delta: "trend_role_delta", availability: "availability_rate",
+    value: "dynasty_value_points", y1: "predicted_y1", y3: "predicted_y3",
+  };
+  if (metric && Number.isFinite(metricMin) && metricColumns[metric]) {
+    rows = rows.filter((row) => {
+      const value = staticValue(row, metricColumns[metric]);
+      return value !== null && value >= metricMin;
+    });
+  }
   if (sort.startsWith("market_")) {
     const marketColumn = sort === "market_average" ? "market_average_rank" : `${sort}_rank`;
-    rows.sort((a, b) => staticCompare(a[marketColumn], b[marketColumn], true));
-  } else if (sort === "position" || sort === "name") rows.sort((a, b) => String(a[sortColumns[sort]] || "").localeCompare(String(b[sortColumns[sort]] || "")));
-  else if (sort === "consistency") rows.sort((a, b) => staticCompare(a[sortColumns[sort]], b[sortColumns[sort]], true));
-  else rows.sort((a, b) => staticCompare(a[sortColumns[sort] || "dynasty_value_points"], b[sortColumns[sort] || "dynasty_value_points"], false));
+    rows.sort((a, b) => staticCompare(a[marketColumn], b[marketColumn], ascending));
+  } else if (sort === "position" || sort === "name") {
+    rows.sort((a, b) => String(a[sortColumns[sort]] || "").localeCompare(String(b[sortColumns[sort]] || "")) * (ascending ? 1 : -1));
+  } else {
+    rows.sort((a, b) => staticCompare(a[sortColumns[sort] || "dynasty_value_points"], b[sortColumns[sort] || "dynasty_value_points"], ascending));
+  }
   const summary = { ...(base.summary || {}), trend_window: trendWindow };
   const viewStats = {
     ...(base.view_stats || {}),
@@ -415,7 +442,7 @@ function staticDynastyPayload(base, url) {
     falling_players: rows.filter((row) => row.trend_production_label === "Falling").length,
     avg_recent_ppr: averageNumeric(rows.map((row) => row.trend_ppr_avg)),
   };
-  return { ...base, summary, view_stats: viewStats, total: rows.length, rows: rows.slice(0, 1000) };
+  return { ...base, summary, view_stats: viewStats, total: rows.length, rows: rows.slice(0, 1000), filters: { ...(base.filters || {}), sort, direction } };
 }
 
 function averageNumeric(values) {
@@ -584,6 +611,17 @@ function defaultProspectSortDirection(sort) {
   return prospectSortDirections[sort] || "desc";
 }
 
+const dynastySortDirections = {
+  age: "asc",
+  position: "asc",
+  name: "asc",
+  consistency: "asc",
+};
+
+function defaultDynastySortDirection(sort) {
+  return dynastySortDirections[sort] || "desc";
+}
+
 function toggleProspectSort(sort) {
   if (state.prospectSort === sort) {
     state.prospectSortDirection = state.prospectSortDirection === "asc" ? "desc" : "asc";
@@ -593,6 +631,17 @@ function toggleProspectSort(sort) {
   }
   setSelectValue("prospect-sort", sort);
   loadProspects();
+}
+
+function toggleDynastySort(sort) {
+  if (state.dynastySort === sort) {
+    state.dynastySortDirection = state.dynastySortDirection === "asc" ? "desc" : "asc";
+  } else {
+    state.dynastySort = sort;
+    state.dynastySortDirection = defaultDynastySortDirection(sort);
+  }
+  setSelectValue("dynasty-sort", sort);
+  loadDynasty();
 }
 
 function setMode(mode) {
@@ -940,7 +989,11 @@ function marketRankCell(asset, source = null) {
 }
 
 function marketHeader(label, sortKey, sublabel) {
-  return `<th class="market-heading" title="${html(label)}"><button class="table-sort-button" type="button" data-dynasty-sort="${html(sortKey)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">↕</i></button></th>`;
+  const active = state.dynastySort === sortKey;
+  const direction = active ? state.dynastySortDirection : "";
+  const arrow = active ? direction === "asc" ? "↑" : "↓" : "↕";
+  const ariaSort = active ? direction === "asc" ? "ascending" : "descending" : "none";
+  return `<th class="market-heading" aria-sort="${ariaSort}" title="${html(label)}"><button class="table-sort-button${active ? " is-active" : ""}" type="button" data-dynasty-sort="${html(sortKey)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${arrow}</i></button></th>`;
 }
 
 function syncMarketSourceControls(statuses = state.marketSourceStatus) {
@@ -991,6 +1044,11 @@ function trendTone(value) {
   return label.includes("up") || label.includes("rising") ? "trend-up" : label.includes("down") || label.includes("falling") ? "trend-down" : "trend-flat";
 }
 
+function deltaTone(value) {
+  const delta = numeric(value);
+  return delta === null || Math.abs(delta) < 0.05 ? "trend-flat" : delta > 0 ? "trend-up" : "trend-down";
+}
+
 function dynastyTableRow(asset, marketSources = []) {
   const prospect = asset.asset_type === "prospect";
   const status = prospect ? (asset.status === "capital_available" ? `R${number(asset.draft_round)} · P${number(asset.draft_pick)}` : "pre-draft") : (asset.status || "active");
@@ -1016,7 +1074,9 @@ function dynastyTableRow(asset, marketSources = []) {
     <td class="score-cell dynasty-advanced-cell" data-label="Availability"><strong>${percent(asset.availability_rate)}</strong><small>${number(asset.posterior_effective_games, 0)} effective games</small></td>
     <td class="score-cell dynasty-advanced-cell" data-label="PPR / game"><strong>${number(currentPpr, 1)} PPR/G</strong><small>${number(currentTotal, 1)} season points</small></td>
     <td class="score-cell dynasty-advanced-cell" data-label="Recent PPR"><strong>${number(recentPpr, 1)} PPR/G</strong><small>${signedValue(recentDelta, 1)} vs prior ${trendWindow}W</small></td>
+    <td class="score-cell dynasty-advanced-cell ${deltaTone(recentDelta)}" data-label="PPR change"><strong>${signedValue(recentDelta, 1)}</strong><small>vs prior ${trendWindow}W</small></td>
     <td class="score-cell dynasty-advanced-cell" data-label="Role / week"><strong>${number(roleAverage, 1)} / W</strong><small>${signedValue(roleDelta, 1)} vs prior ${trendWindow}W</small></td>
+    <td class="score-cell dynasty-advanced-cell ${deltaTone(roleDelta)}" data-label="Role change"><strong>${signedValue(roleDelta, 1)}</strong><small>vs prior ${trendWindow}W</small></td>
     <td class="score-cell active-score" data-label="Dynasty grade"><strong>${grade(asset.dynasty_grade)}</strong><small>${gradeContext}</small></td>
     <td class="score-cell risk-score" data-label="Value points"><strong>${score(asset.dynasty_value_points)}</strong><small>Y1 ${score(asset.predicted_y1)}</small></td>
     <td class="score-cell projection-cell" data-label="Y1"><strong>${score(asset.predicted_y1)}</strong><small>${number(asset.predicted_y1_ppg, 1)} PPG</small></td>
@@ -1027,7 +1087,10 @@ function dynastyTableRow(asset, marketSources = []) {
 
 function dynastyTableHeader(label, sortKey, sublabel, title = label) {
   const active = state.dynastySort === sortKey;
-  return `<th title="${html(title)}"><button class="table-sort-button prospect-sort-button${active ? " is-active" : ""}" type="button" data-dynasty-sort="${html(sortKey)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${active ? "↓" : "↕"}</i></button></th>`;
+  const direction = active ? state.dynastySortDirection : "";
+  const arrow = active ? direction === "asc" ? "↑" : "↓" : "↕";
+  const ariaSort = active ? direction === "asc" ? "ascending" : "descending" : "none";
+  return `<th aria-sort="${ariaSort}" title="${html(title)}"><button class="table-sort-button prospect-sort-button${active ? " is-active" : ""}" type="button" data-dynasty-sort="${html(sortKey)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${arrow}</i></button></th>`;
 }
 
 function renderDynastyTable(rows, market = {}) {
@@ -1048,7 +1111,9 @@ function renderDynastyTable(rows, market = {}) {
     dynastyTableHeader("AVAILABILITY", "availability", "POSTERIOR", "Sort by availability"),
     dynastyTableHeader("PPR / GAME", "current_ppr", "CURRENT SEASON", "Sort by current fantasy points per game"),
     dynastyTableHeader("RECENT PPR", "trend_ppr", "TREND WINDOW", "Sort by recent fantasy points per game"),
+    dynastyTableHeader("PPR Δ", "trend_delta", "VS PRIOR WINDOW", "Sort by change in recent PPR per game"),
     dynastyTableHeader("ROLE / WEEK", "role", "POSITION ROLE", "Sort by recent position role"),
+    dynastyTableHeader("ROLE Δ", "role_delta", "VS PRIOR WINDOW", "Sort by change in recent role"),
     dynastyTableHeader("DYNASTY GRADE", "grade", "OVERALL GRADE", "Sort by dynasty grade"),
     dynastyTableHeader("VALUE POINTS", "value", "FUTURE VALUE", "Sort by dynasty value points"),
     dynastyTableHeader("Y1", "y1", "PROJECTION", "Sort by year one projection"),
@@ -1070,6 +1135,7 @@ async function loadDynasty() {
     trend_window: state.dynastyTrendWindow,
     position: state.dynastyPosition,
     sort: state.dynastySort,
+    direction: state.dynastySortDirection,
     metric: state.dynastyMetric,
     metric_min: state.dynastyMetricMin,
     q: state.dynastySearch,
@@ -2433,7 +2499,7 @@ function bindControls() {
     loadDynasty();
   }));
   $("#dynasty-position").addEventListener("change", (event) => { state.dynastyPosition = event.target.value; loadDynasty(); });
-  $("#dynasty-sort").addEventListener("change", (event) => { state.dynastySort = event.target.value; loadDynasty(); });
+  $("#dynasty-sort").addEventListener("change", (event) => { state.dynastySort = event.target.value; state.dynastySortDirection = defaultDynastySortDirection(state.dynastySort); loadDynasty(); });
   $("#dynasty-metric").addEventListener("change", (event) => { state.dynastyMetric = event.target.value; loadDynasty(); });
   $("#dynasty-metric-min").addEventListener("input", (event) => { state.dynastyMetricMin = event.target.value; window.clearTimeout(bindControls.dynastyMetricTimer); bindControls.dynastyMetricTimer = window.setTimeout(loadDynasty, 240); });
   $("#dynasty-search").addEventListener("input", (event) => { state.dynastySearch = event.target.value; window.clearTimeout(bindControls.dynastyTimer); bindControls.dynastyTimer = window.setTimeout(loadDynasty, 220); });
@@ -2484,9 +2550,7 @@ function bindControls() {
   $("#dynasty-grid").addEventListener("click", (event) => {
     const sortButton = event.target.closest("[data-dynasty-sort]");
     if (sortButton) {
-      state.dynastySort = sortButton.dataset.dynastySort;
-      setSelectValue("dynasty-sort", state.dynastySort);
-      loadDynasty();
+      toggleDynastySort(sortButton.dataset.dynastySort);
       return;
     }
     const row = event.target.closest("[data-dynasty-id]");

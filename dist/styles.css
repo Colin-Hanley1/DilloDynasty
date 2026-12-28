@@ -154,6 +154,9 @@ a { color: inherit; }
 .dynasty-table { min-width: 1500px; }
 .dynasty-table .dynasty-advanced-cell { width: 120px; }
 .dynasty-table .projection-cell { width: 105px; }
+.dynasty-table .trend-up strong { color: var(--accent); }
+.dynasty-table .trend-down strong { color: var(--rust); }
+.dynasty-table .trend-flat strong { color: var(--blue); }
 .score-cell strong { font: 500 11px var(--mono); }
 .score-cell small { display: block; margin-top: 3px; color: var(--muted); font: 7px var(--mono); }
 .score-cell.active-score strong, .score-cell.market-score strong { color: var(--accent); }
