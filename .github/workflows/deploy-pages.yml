@@ -26,8 +26,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restore public headshot cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/public_headshots
+          key: public-headshots-v1-${{ runner.os }}-${{ hashFiles('data/source/espn_cfb_*/rosters.parquet', 'data/source/nflverse/players.parquet') }}
+          restore-keys: |
+            public-headshots-v1-${{ runner.os }}-
+
       - name: Install public build dependencies
-        run: python -m pip install --upgrade pip pandas numpy pyarrow scikit-learn
+        run: python -m pip install --upgrade pip pandas numpy pyarrow scikit-learn Pillow
 
       - name: Build static public bundle
         run: python scripts/build_public_site.py --output dist --profile-limit 500

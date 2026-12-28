@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Dillo Dynasty / Rookie Board</title>
     <link rel="icon" type="image/png" href="./assets/dillo-armadillo.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261228-historical-profile-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261228-board-cuts-1" />
   </head>
   <body>
     <header class="site-rail">
@@ -13,7 +13,9 @@
       <nav class="mode-tabs" aria-label="Primary navigation">
         <button class="mode-tab active" data-mode="prospects" aria-selected="true"><span>01</span> Rookie Board</button>
         <button class="mode-tab" data-mode="dynasty" aria-selected="false"><span>02</span> Dynasty</button>
-        <a class="mode-tab" href="./methodology.html"><span>03</span> Methodology</a>
+        <button class="mode-tab" data-mode="compare" aria-selected="false"><span>03</span> Compare</button>
+        <button class="mode-tab" data-mode="movers" aria-selected="false"><span>04</span> Movers</button>
+        <a class="mode-tab" href="./methodology.html"><span>05</span> Methodology</a>
       </nav>
       <div class="rail-state"><span id="topbar-context">ROOKIE BOARD</span></div>
     </header>
@@ -33,8 +35,8 @@
         </div>
         <div class="query-row">
           <label class="control-block"><span>Sort output by</span><select id="prospect-sort"><option value="grade">Board rank</option><option value="model_grade">Board score</option><option value="draftability">Draftability</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option><option value="team_fpi">Team FPI</option><option value="entry">3YR entry probability</option><option value="snapshot">Snapshot stage</option><option value="position">Position</option><option value="tier">Board tier</option><option value="projection">Risk-adjusted points</option><option value="active">Active talent</option><option value="ceiling">Ceiling</option><option value="certainty">Tightest spread</option><option value="name">Player name</option></select></label>
-          <label class="control-block"><span>Metric threshold</span><select id="prospect-metric"><option value="">No threshold</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option></select></label>
-          <label class="control-block"><span>Minimum value</span><input id="prospect-metric-min" type="number" step="0.01" min="0" placeholder="e.g. .10" /></label>
+          <label class="control-block"><span>Filter metric</span><select id="prospect-metric"><option value="">No threshold</option><option value="explosive_rate">Explosive rate</option><option value="epa_play">EPA / play</option><option value="pass_epa_play">Pass EPA / play</option><option value="rush_epa_play">Rush EPA / play</option><option value="receiving_epa_play">Receiving EPA / play</option><option value="fp_per_game">College FP / game</option><option value="opportunity_per_game">Opportunity / game</option><option value="yards_per_opportunity">Yards / opportunity</option><option value="share">Team yard share</option></select></label>
+          <label class="control-block"><span>At least</span><input id="prospect-metric-min" type="number" step="0.01" min="0" placeholder="e.g. .10" /></label>
           <label class="control-block"><span>Volume floor</span><select id="prospect-volume-field"><option value="">No volume floor</option><option value="games">Games</option><option value="opportunity">Opportunities</option><option value="native_plays">Native explosive denominator</option><option value="pass_attempts">Pass attempts</option><option value="pass_plays">Pass plays</option><option value="rush_attempts">Rush attempts</option><option value="rush_plays">Rush plays</option><option value="targets">Targets</option><option value="target_plays">Target plays</option><option value="receptions">Receptions</option><option value="pass_yards">Pass yards</option><option value="rush_yards">Rush yards</option><option value="receiving_yards">Receiving yards</option></select></label>
           <label class="control-block"><span>Minimum volume</span><input id="prospect-volume-min" type="number" step="1" min="0" placeholder="e.g. 200" /></label>
         </div>
@@ -49,7 +51,7 @@
             </section>
           </aside>
           <div class="board-canvas">
-            <div class="table-toolbar"><div><strong><span id="prospect-count">—</span> prospects</strong></div><span class="table-scroll-note">Swipe sideways for columns</span></div>
+            <div class="table-toolbar"><div><strong><span id="prospect-count">—</span> prospects</strong><span id="prospect-cut-summary" class="table-cut-summary"></span></div><div class="table-toolbar-actions"><button id="prospect-copy-cut" class="research-action" type="button">Copy current cut</button><span class="table-scroll-note">Swipe sideways for columns</span></div></div>
             <div id="prospect-grid" class="table-shell" aria-live="polite"></div>
             <div id="prospect-empty" class="empty-state hidden"><strong>No prospects match this cut.</strong><span>Broaden the filters or clear the search.</span></div>
           </div>
@@ -79,19 +81,49 @@
           <label class="control-block"><span>Prospect class</span><select id="dynasty-prospect-season"><option value="2026">2026</option></select></label>
           <label class="control-block"><span>Position</span><select id="dynasty-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
           <label class="control-block"><span>Trend window</span><select id="dynasty-trend-window"><option value="4" selected>Last 4 weeks</option><option value="8">Last 8 weeks</option></select></label>
+          <label class="control-block model-toggle" title="Hide low-value, inactive, and fringe NFL rows from the default view"><span>Player pool</span><div class="toggle-control"><input id="dynasty-show-fringe" type="checkbox" role="switch" /><span class="toggle-track" aria-hidden="true"></span><strong>Show fringe</strong></div></label>
           <label class="control-block control-search"><span>Find a player</span><input id="dynasty-search" type="search" placeholder="Player or team / press /" autocomplete="off" /></label>
         </div>
         <div class="query-row dynasty-query-row">
           <label class="control-block"><span>Sort output by</span><select id="dynasty-sort"><option value="value">Dynasty value</option><option value="grade">Dynasty grade</option><option value="current_ppr">Current PPR / game</option><option value="trend_ppr">Recent PPR / game</option><option value="trend_delta">PPR change</option><option value="role">Recent role / week</option><option value="role_delta">Role change</option><option value="age">Age</option><option value="availability">Availability</option><option value="y1">Y1 projection</option><option value="y2">Y2 projection</option><option value="y3">Y3 projection</option><option value="position">Position</option><option value="name">Player name</option></select></label>
-          <label class="control-block"><span>Metric threshold</span><select id="dynasty-metric"><option value="">No threshold</option><option value="current_ppr">Current PPR / game</option><option value="trend_ppr">Recent PPR / game</option><option value="trend_delta">PPR change</option><option value="role">Recent role / week</option><option value="role_delta">Role change</option><option value="availability">Availability</option><option value="value">Dynasty value</option><option value="y1">Y1 projection</option><option value="y3">Y3 projection</option></select></label>
-          <label class="control-block"><span>Minimum value</span><input id="dynasty-metric-min" type="number" step="0.01" min="0" placeholder="e.g. 15" /></label>
+          <label class="control-block"><span>Filter metric</span><select id="dynasty-metric"><option value="">No threshold</option><option value="current_ppr">Current PPR / game</option><option value="trend_ppr">Recent PPR / game</option><option value="trend_delta">PPR change</option><option value="role">Recent role / week</option><option value="role_delta">Role change</option><option value="availability">Availability</option><option value="value">Dynasty value</option><option value="y1">Y1 projection</option><option value="y3">Y3 projection</option></select></label>
+          <label class="control-block"><span>At least</span><input id="dynasty-metric-min" type="number" step="0.01" min="0" placeholder="e.g. 15" /></label>
           <label class="control-block model-toggle" title="Include current prospect projections"><span>Prospects</span><div class="toggle-control"><input id="dynasty-include-prospects" type="checkbox" role="switch" checked /><span class="toggle-track" aria-hidden="true"></span><strong>Include class</strong></div></label>
           <label class="control-block model-toggle" data-static-unavailable="true" title="Use actual draft capital when available"><span>Capital</span><div class="toggle-control"><input id="dynasty-post-draft" type="checkbox" role="switch" /><span class="toggle-track" aria-hidden="true"></span><strong>Use draft capital</strong></div></label>
         </div>
         <div id="dynasty-mode-note" class="model-mode-note" aria-live="polite"></div>
-        <div class="table-toolbar"><div><strong><span id="dynasty-count">—</span> players</strong></div><span class="table-scroll-note">Swipe sideways for columns</span></div>
+        <div class="table-toolbar"><div><strong><span id="dynasty-count">—</span> players</strong><span id="dynasty-cut-summary" class="table-cut-summary"></span></div><div class="table-toolbar-actions"><button id="dynasty-copy-cut" class="research-action" type="button">Copy current cut</button><span class="table-scroll-note">Swipe sideways for columns</span></div></div>
         <div id="dynasty-grid" class="table-shell" aria-live="polite"></div>
         <div id="dynasty-empty" class="empty-state hidden"><strong>No dynasty assets match this cut.</strong><span>Include prospects or broaden the filters.</span></div>
+      </section>
+
+      <section id="compare-view" class="view-panel hidden">
+        <div class="view-label"><strong>Player Compare</strong><span>same board · same lens</span><span id="compare-status">Superflex dynasty value</span></div>
+        <div class="board-controls compare-controls">
+          <label class="control-block"><span>Player A</span><input id="compare-left" list="compare-players" placeholder="Search dynasty player" autocomplete="off" /></label>
+          <label class="control-block"><span>Player B</span><input id="compare-right" list="compare-players" placeholder="Search dynasty player" autocomplete="off" /></label>
+          <label class="control-block"><span>Format</span><select id="compare-format"><option value="superflex">Superflex</option><option value="1qb">1QB</option></select></label>
+          <div class="control-block compare-help"><span>How to use</span><strong>Type a name, then choose a player.</strong><small>All values come from the selected board format.</small></div>
+        </div>
+        <datalist id="compare-players"></datalist>
+        <div id="compare-note" class="model-mode-note" aria-live="polite">Choose two players to compare their current production, trend, availability, and forward value.</div>
+        <div id="compare-grid" class="research-compare-shell" aria-live="polite"><div class="empty-state"><strong>Choose two players.</strong><span>The comparison will use the current dynasty board.</span></div></div>
+      </section>
+
+      <section id="movers-view" class="view-panel hidden">
+        <div class="view-label"><strong>Weekly Movers</strong><span>production and role changes</span><span id="movers-status">descriptive trend signal</span></div>
+        <div class="board-controls movers-controls">
+          <label class="control-block"><span>Trend window</span><select id="movers-trend-window"><option value="4" selected>Last 4 weeks</option><option value="8">Last 8 weeks</option></select></label>
+          <label class="control-block"><span>Position</span><select id="movers-position"><option value="ALL">All positions</option><option value="QB">QB</option><option value="RB">RB</option><option value="WR">WR</option><option value="TE">TE</option></select></label>
+          <div class="control-block movers-refresh-wrap"><span>Update</span><button id="movers-refresh" class="research-action" type="button">Refresh movers</button></div>
+        </div>
+        <div id="movers-note" class="model-mode-note" aria-live="polite"></div>
+        <div id="movers-summary" class="research-summary-grid"></div>
+        <div class="movers-layout">
+          <section class="data-panel movers-panel"><div class="panel-heading"><div><span class="eyebrow">UPWARD</span><h2>Production gaining</h2></div><span class="panel-note">PPR / WEEK</span></div><div id="movers-rising" class="research-list"></div></section>
+          <section class="data-panel movers-panel"><div class="panel-heading"><div><span class="eyebrow">DOWNWARD</span><h2>Production falling</h2></div><span class="panel-note">PPR / WEEK</span></div><div id="movers-falling" class="research-list"></div></section>
+        </div>
+        <section class="data-panel movers-method-panel"><div class="panel-heading"><div><span class="eyebrow">MODEL NOTE</span><h2>How to read this page</h2></div><span class="panel-note">WEEKLY TREND</span></div><div id="movers-method" class="research-note-grid"></div></section>
       </section>
 
       <section id="manager-view" class="view-panel hidden">
@@ -177,6 +209,6 @@
     </div>
     <div id="toast" class="toast" role="status"></div>
     <script src="./config.js?v=20261223"></script>
-    <script src="./app.js?v=20261228-dynasty-popup-headshot-1"></script>
+    <script src="./app.js?v=20261228-board-cuts-1"></script>
   </body>
 </html>

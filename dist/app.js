@@ -62,11 +62,29 @@ const state = {
   dynastyPostDraft: false,
   dynastyPosition: "ALL",
   dynastyTrendWindow: "4",
+  dynastyShowFringe: false,
   dynastySort: "value",
   dynastySortDirection: "desc",
   dynastyMetric: "",
   dynastyMetricMin: "",
   dynastySearch: "",
+  querySource: "rookie",
+  queryPosition: "ALL",
+  queryMetric: "explosive_rate",
+  queryMetricMin: "",
+  queryVolumeField: "native_plays",
+  queryVolumeMin: "100",
+  querySearch: "",
+  queryPool: "boarded",
+  queryPayload: null,
+  compareFormat: "superflex",
+  compareLeft: "",
+  compareRight: "",
+  compareUniverse: [],
+  compareUniversePromise: null,
+  moversTrendWindow: "4",
+  moversPosition: "ALL",
+  moversPayload: null,
   managerTeamName: "My dynasty team",
   managerRoster: [],
   managerPicks: "",
@@ -140,13 +158,33 @@ function tablePlayerName(name) {
   return `<strong class="player-name-full" title="${html(full)}">${html(full)}</strong><strong class="player-name-compact" title="${html(full)}">${html(abbreviatedPlayerName(full))}</strong>`;
 }
 
+let headshotMap = {};
+
+function resolvedHeadshotUrl(player) {
+  const sourceUrl = String(player?.headshot_url || "").trim();
+  return headshotMap[sourceUrl] || sourceUrl;
+}
+
+function handleHeadshotError(image) {
+  const fallback = image?.dataset?.headshotFallback;
+  if (fallback && !image.dataset.headshotFallbackTried) {
+    image.dataset.headshotFallbackTried = "1";
+    image.src = fallback;
+    return;
+  }
+  const parent = image?.parentElement;
+  image?.remove();
+  parent?.classList.add("headshot-missing");
+}
+
 function playerHeadshot(player, className = "player-headshot") {
   const name = player?.headshot_alt || player?.athlete_name || "Player";
-  const url = String(player?.headshot_url || "").trim();
+  const sourceUrl = String(player?.headshot_url || "").trim();
+  const url = resolvedHeadshotUrl(player);
   const fallback = playerInitials(name);
   const deferred = className === "player-headshot";
   const image = url
-    ? `<img ${deferred ? `data-headshot-src="${html(url)}"` : `src="${html(url)}"`} alt="" loading="${deferred ? "lazy" : "eager"}" decoding="async" ${deferred ? "fetchpriority=\"low\"" : ""} onerror="this.remove();this.parentElement.classList.add('headshot-missing')">`
+    ? `<img ${deferred ? `data-headshot-src="${html(url)}"` : `src="${html(url)}"`} ${url !== sourceUrl && sourceUrl ? `data-headshot-fallback="${html(sourceUrl)}"` : ""} alt="" loading="${deferred ? "lazy" : "eager"}" decoding="async" ${deferred ? "fetchpriority=\"low\"" : ""} onerror="handleHeadshotError(this)">`
     : "";
   return `<span class="${className}${url ? " has-image" : " headshot-missing"}" role="img" aria-label="${html(name)} headshot"><span class="headshot-initials">${fallback}</span>${image}</span>`;
 }
@@ -171,7 +209,7 @@ function initLazyHeadshots(root = document) {
       load(entry.target);
       headshotObserver.unobserve(entry.target);
     });
-  }, { rootMargin: "320px 0px" });
+  }, { rootMargin: "120px 0px" });
   images.forEach((image) => headshotObserver.observe(image));
 }
 const siteConfig = window.DYNASTY_CONFIG || {};
@@ -223,6 +261,7 @@ function staticMetricValue(row, metric) {
     fp_per_game: "current_fp_per_game",
     opportunity_per_game: "current_opportunity_per_game",
     yards_per_opportunity: "current_yards_per_opportunity",
+    draftability: "draftability_score",
   };
   return staticValue(row, columns[metric] || metric);
 }
@@ -413,6 +452,7 @@ function applyStaticDynastyFormat(row, format) {
 function staticDynastyPayload(base, url) {
   const params = url.searchParams;
   const dynastyFormat = normalizeDynastyFormat(params.get("format"));
+  const relevance = String(params.get("relevance") || "all").toLowerCase();
   const includeProspects = params.get("include_prospects") !== "false";
   const position = (params.get("position") || "ALL").toUpperCase();
   const search = (params.get("q") || "").trim().toLowerCase();
@@ -449,6 +489,18 @@ function staticDynastyPayload(base, url) {
     trend_score: (Number(row[`last${suffix}_ppr_delta`]) || 0) + 0.75 * (Number(row[`last${suffix}_role_delta`]) || 0),
   });
   let rows = (base.rows || []).filter((row) => includeProspects || row.asset_type !== "prospect").map(remapTrend).map((row) => applyStaticDynastyFormat(row, dynastyFormat));
+  if (relevance === "core") {
+    rows = rows.filter((row) => {
+      if (row.asset_type === "prospect") return true;
+      const value = staticValue(row, "dynasty_value_points") || 0;
+      const ppg = staticValue(row, "current_fantasy_points_per_game") ?? staticValue(row, "trend_season_ppg") ?? 0;
+      const availability = String(row.availability_state || "").toLowerCase();
+      const status = String(row.status || "").toLowerCase();
+      const unavailable = ["free_agent", "not_on_roster", "retired"].includes(availability) || ["retired", "free agent", "not on latest roster"].some((term) => status.includes(term));
+      if (unavailable && value < 50) return false;
+      return value >= 40 || ppg >= 5;
+    });
+  }
   if (position !== "ALL") rows = rows.filter((row) => String(row.position || "").toUpperCase() === position);
   if (search) rows = rows.filter((row) => `${row.athlete_name || ""} ${row.team_name || row.school || ""}`.toLowerCase().includes(search));
   const sortColumns = {
@@ -480,6 +532,7 @@ function staticDynastyPayload(base, url) {
     dynasty_format: dynastyFormat,
     dynasty_format_label: dynastyFormat === "1qb" ? "1QB" : "Superflex",
     trend_window: trendWindow,
+    relevance,
   };
   const viewStats = {
     ...(base.view_stats || {}),
@@ -802,12 +855,16 @@ function setMode(mode) {
   $("#prospect-view").classList.toggle("hidden", mode !== "prospects");
   $("#historical-view").classList.toggle("hidden", mode !== "historical");
   $("#dynasty-view").classList.toggle("hidden", mode !== "dynasty");
+  $("#compare-view").classList.toggle("hidden", mode !== "compare");
+  $("#movers-view").classList.toggle("hidden", mode !== "movers");
   $("#manager-view").classList.toggle("hidden", mode !== "manager");
   $("#archive-view").classList.toggle("hidden", mode !== "archive");
-  $("#topbar-context").textContent = mode === "prospects" ? "ROOKIE BOARD" : mode === "historical" ? "HISTORICAL ROOKIE BOARDS" : mode === "dynasty" ? "DYNASTY RANKINGS" : mode === "manager" ? "TEAM MANAGER" : "PLAYER ARCHIVE";
+  $("#topbar-context").textContent = mode === "prospects" ? "ROOKIE BOARD" : mode === "historical" ? "HISTORICAL ROOKIE BOARDS" : mode === "dynasty" ? "DYNASTY RANKINGS" : mode === "compare" ? "PLAYER COMPARE" : mode === "movers" ? "WEEKLY MOVERS" : mode === "manager" ? "TEAM MANAGER" : "PLAYER ARCHIVE";
   if (mode === "prospects") loadProspects();
   else if (mode === "historical") loadHistorical();
   else if (mode === "dynasty") loadDynasty();
+  else if (mode === "compare") loadCompare();
+  else if (mode === "movers") loadMovers();
   else if (mode === "manager") loadManager();
   else loadHistory();
 }
@@ -987,6 +1044,80 @@ function prospectQueryNote(payload) {
   return ` · ${parts.join(" · ")}`;
 }
 
+function dynastyQueryNote(payload) {
+  const filters = payload.filters || {};
+  const sortLabel = $("#dynasty-sort")?.selectedOptions?.[0]?.textContent || "Dynasty value";
+  const direction = filters.direction === "asc" ? "↑" : "↓";
+  const parts = [`sorted: ${sortLabel} ${direction}`];
+  const metricLabel = $("#dynasty-metric")?.selectedOptions?.[0]?.textContent;
+  if (filters.metric && filters.metric_min !== null && filters.metric_min !== undefined) parts.push(`${metricLabel || filters.metric} ≥ ${number(filters.metric_min, 2)}`);
+  if (state.dynastyPosition !== "ALL") parts.push(state.dynastyPosition);
+  if (state.dynastySearch) parts.push(`search: ${state.dynastySearch}`);
+  parts.push(state.dynastyShowFringe ? "full player pool" : "core assets");
+  return parts.join(" · ");
+}
+
+function boardCutURL(kind) {
+  const url = new URL(window.location.href);
+  if (kind === "rookie") {
+    const params = new URLSearchParams({ season: state.prospectSeason, snapshot_stage: state.prospectSnapshotStage, pool: state.prospectPool, position: state.prospectPosition, tier: state.prospectTier, sort: state.prospectSort, direction: state.prospectSortDirection, metric: state.prospectMetric, metric_min: state.prospectMetricMin, volume_field: state.prospectVolumeField, volume_min: state.prospectVolumeMin, q: state.prospectSearch });
+    url.hash = `rookie=${encodeURIComponent(params.toString())}`;
+  } else {
+    const params = new URLSearchParams({ season: state.dynastySeason, format: state.dynastyFormat, prospect_season: state.dynastyProspectSeason, include_prospects: state.dynastyIncludeProspects ? "true" : "false", relevance: state.dynastyShowFringe ? "all" : "core", trend_window: state.dynastyTrendWindow, position: state.dynastyPosition, sort: state.dynastySort, direction: state.dynastySortDirection, metric: state.dynastyMetric, metric_min: state.dynastyMetricMin, q: state.dynastySearch });
+    url.hash = `dynasty=${encodeURIComponent(params.toString())}`;
+  }
+  return url.toString();
+}
+
+function readBoardHash() {
+  const hash = window.location.hash;
+  if (!hash.startsWith("#rookie=") && !hash.startsWith("#dynasty=")) return;
+  try {
+    const dynasty = hash.startsWith("#dynasty=");
+    const params = new URLSearchParams(decodeURIComponent(hash.slice(dynasty ? 9 : 8)));
+    if (dynasty) {
+      state.mode = "dynasty";
+      state.dynastySeason = params.get("season") || state.dynastySeason;
+      state.dynastyFormat = normalizeDynastyFormat(params.get("format"));
+      state.dynastyProspectSeason = params.get("prospect_season") || state.dynastyProspectSeason;
+      state.dynastyIncludeProspects = params.get("include_prospects") !== "false";
+      state.dynastyShowFringe = params.get("relevance") === "all";
+      state.dynastyTrendWindow = params.get("trend_window") || state.dynastyTrendWindow;
+      state.dynastyPosition = params.get("position") || "ALL";
+      state.dynastySort = params.get("sort") || state.dynastySort;
+      state.dynastySortDirection = params.get("direction") || state.dynastySortDirection;
+      state.dynastyMetric = params.get("metric") || "";
+      state.dynastyMetricMin = params.get("metric_min") || "";
+      state.dynastySearch = params.get("q") || "";
+    } else {
+      state.mode = "prospects";
+      state.prospectSeason = params.get("season") || state.prospectSeason;
+      state.prospectSnapshotStage = params.get("snapshot_stage") || state.prospectSnapshotStage;
+      state.prospectPool = params.get("pool") || state.prospectPool;
+      state.prospectPosition = params.get("position") || "ALL";
+      state.prospectTier = params.get("tier") || "ALL";
+      state.prospectSort = params.get("sort") || state.prospectSort;
+      state.prospectSortDirection = params.get("direction") || state.prospectSortDirection;
+      state.prospectMetric = params.get("metric") || "";
+      state.prospectMetricMin = params.get("metric_min") || "";
+      state.prospectVolumeField = params.get("volume_field") || "";
+      state.prospectVolumeMin = params.get("volume_min") || "";
+      state.prospectSearch = params.get("q") || "";
+    }
+  } catch (error) {
+    // Ignore malformed shared board URLs.
+  }
+}
+
+async function copyBoardCut(kind) {
+  try {
+    await copyText(boardCutURL(kind));
+    showToast(`Copied ${kind === "rookie" ? "rookie" : "dynasty"} board cut`);
+  } catch (error) {
+    showToast("Could not copy board cut");
+  }
+}
+
 async function loadProspects() {
   const requestId = ++state.activeRequest;
   $("#prospect-grid").innerHTML = `<div class="loading-state"><span class="loader"></span><span>Loading rolling snapshot rows…</span></div>`;
@@ -1009,6 +1140,7 @@ async function loadProspects() {
         ? "Pre-draft output · no capital overlay" + boardedNote
         : "Pre-draft output · capital excluded" + boardedNote;
     $("#prospect-count").textContent = number(payload.total);
+    $("#prospect-cut-summary").textContent = prospectQueryNote(payload).replace(/^ · /, "");
     renderBoardMetrics(payload);
     renderBoardAnalytics(payload.rows || []);
     renderProspectTable(payload.rows || []);
@@ -1237,6 +1369,7 @@ async function loadDynasty() {
     format: state.dynastyFormat,
     prospect_season: state.dynastyProspectSeason,
     include_prospects: state.dynastyIncludeProspects ? "true" : "false",
+    relevance: state.dynastyShowFringe ? "all" : "core",
     prospect_model: state.dynastyPostDraft ? "post_draft" : "pre_draft",
     trend_window: state.dynastyTrendWindow,
     position: state.dynastyPosition,
@@ -1255,21 +1388,361 @@ async function loadDynasty() {
     $("#topbar-context").textContent = "DYNASTY BOARD";
     $("#board-model-label").textContent = `${summary.dynasty_format_label || (state.dynastyFormat === "1qb" ? "1QB" : "Superflex")} dynasty value model`;
     $("#dynasty-count").textContent = number(payload.total);
+    $("#dynasty-cut-summary").textContent = dynastyQueryNote(payload);
     const activeAsOf = `NFL ${summary.active_season}${summary.active_week ? ` Week ${summary.active_week}` : ""}`;
     const formatNote = summary.dynasty_format_note || `${summary.dynasty_format_label || "Superflex"} format`;
+    const relevanceNote = state.dynastyShowFringe ? "full player pool" : "core fantasy assets";
     $("#dynasty-mode-note").textContent = !state.dynastyIncludeProspects
-      ? `${activeAsOf} · ${formatNote} · prospects excluded`
+      ? `${activeAsOf} · ${formatNote} · prospects excluded · ${relevanceNote}`
       : summary.prospect_model_effective === "post_draft"
-        ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · draft capital included`
+        ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · draft capital included · ${relevanceNote}`
         : summary.prospect_model_effective === "rolling_snapshot"
-          ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · rolling snapshot rookie signal`
+          ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · rolling snapshot rookie signal · ${relevanceNote}`
         : state.dynastyPostDraft
-          ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · no capital-scored class artifact; using pre-draft V5`
-          : `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · pre-draft V5 prospect signal`;
+          ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · no capital-scored class artifact; using pre-draft V5 · ${relevanceNote}`
+          : `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · pre-draft V5 prospect signal · ${relevanceNote}`;
     renderDynastyTable(payload.rows || []);
     $("#dynasty-empty").classList.toggle("hidden", Boolean(payload.rows?.length));
   } catch (error) {
     $("#dynasty-grid").innerHTML = `<div class="error-state"><strong>Dynasty board unavailable.</strong><span>${html(error.message)}</span></div>`;
+    showToast(error.message);
+  }
+}
+
+const queryMetricSets = {
+  rookie: [
+    ["explosive_rate", "Explosive rate"],
+    ["epa_play", "EPA / play"],
+    ["pass_epa_play", "Pass EPA / play"],
+    ["rush_epa_play", "Rush EPA / play"],
+    ["receiving_epa_play", "Receiving EPA / play"],
+    ["fp_per_game", "College FP / game"],
+    ["opportunity_per_game", "Opportunity / game"],
+    ["yards_per_opportunity", "Yards / opportunity"],
+    ["share", "Position yard share"],
+    ["draftability", "Draftability"],
+  ],
+  dynasty: [
+    ["current_ppr", "Current PPR / game"],
+    ["trend_ppr", "Recent PPR / game"],
+    ["trend_delta", "PPR change"],
+    ["role", "Recent role / week"],
+    ["role_delta", "Role change"],
+    ["availability", "Availability"],
+    ["value", "Dynasty value"],
+    ["y1", "Y1 projection"],
+    ["y3", "Y3 projection"],
+  ],
+};
+
+const queryVolumeOptions = [
+  ["", "No volume floor"],
+  ["games", "Games"],
+  ["opportunity", "Opportunities"],
+  ["native_plays", "Native plays"],
+  ["pass_attempts", "Pass attempts"],
+  ["pass_plays", "Pass plays"],
+  ["rush_attempts", "Rush attempts"],
+  ["rush_plays", "Rush plays"],
+  ["targets", "Targets"],
+  ["target_plays", "Target plays"],
+  ["receptions", "Receptions"],
+  ["pass_yards", "Pass yards"],
+  ["rush_yards", "Rush yards"],
+  ["receiving_yards", "Receiving yards"],
+];
+
+function syncQueryControls() {
+  const source = state.querySource === "dynasty" ? "dynasty" : "rookie";
+  const metric = $("#query-metric");
+  const volume = $("#query-volume-field");
+  if (!metric || !volume) return;
+  metric.innerHTML = queryMetricSets[source].map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+  if (!queryMetricSets[source].some(([value]) => value === state.queryMetric)) state.queryMetric = queryMetricSets[source][0][0];
+  setSelectValue("query-metric", state.queryMetric);
+  volume.innerHTML = (source === "rookie" ? queryVolumeOptions : [["", "Not used for dynasty"]]).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+  if (source === "dynasty") {
+    state.queryVolumeField = "";
+    state.queryVolumeMin = "";
+  } else if (!queryVolumeOptions.some(([value]) => value === state.queryVolumeField)) {
+    state.queryVolumeField = "";
+  }
+  setSelectValue("query-volume-field", state.queryVolumeField);
+  $("#query-volume-field").disabled = source === "dynasty";
+  $("#query-volume-min").disabled = source === "dynasty";
+  $("#query-volume-min-label").textContent = source === "dynasty" ? "No volume floor" : "Minimum volume";
+  $("#query-pool").disabled = source === "dynasty";
+  $("#query-note").textContent = source === "rookie"
+    ? "A research cut over the rolling snapshot rows. Thresholds are applied before the table is ranked."
+    : "A research cut over the current dynasty board. Trend fields compare adjacent weekly windows; value still comes from the dynasty model.";
+}
+
+function queryValue(row, source, metric) {
+  if (source === "rookie") return staticMetricValue(row, metric);
+  const columns = { current_ppr: "current_ppr_per_game", trend_ppr: "trend_ppr_avg", trend_delta: "trend_ppr_delta", role: "trend_role_avg", role_delta: "trend_role_delta", availability: "availability_rate", value: "dynasty_value_points", y1: "predicted_y1", y3: "predicted_y3" };
+  return staticValue(row, columns[metric] || metric);
+}
+
+function queryMetricFormat(value, metric) {
+  if (metric === "explosive_rate" || metric === "share" || metric === "availability" || metric === "draftability") return percent(value);
+  if (["epa_play", "pass_epa_play", "rush_epa_play", "receiving_epa_play", "yards_per_opportunity"].includes(metric)) return number(value, 2);
+  if (["trend_delta", "role_delta"].includes(metric)) return signedValue(value, 1);
+  return number(value, 1);
+}
+
+function queryMetricSubline(row, source, metric) {
+  if (source === "rookie") {
+    if (metric === "explosive_rate") return `${number(row.current_explosive_plays, 0)}/${number(row.current_explosive_denominator, 0)} plays`;
+    if (metric === "share") return `${html(prospectShare(row)[1])} · ${number(row.current_games, 0)} games`;
+    if (metric.includes("epa")) return `${number(row.current_opportunity_per_game, 1)} opp/G`;
+    return `${number(row.current_games, 0)} games · ${html(row.school || "college")}`;
+  }
+  if (metric === "trend_delta") return `${html(row.trend_evaluation || "trend")}`;
+  if (metric === "role_delta") return `${html(row.trend_role_label || "role trend")}`;
+  if (metric === "availability") return `${number(row.posterior_effective_games, 0)} effective games`;
+  return `${html(row.team || "FA")} · ${html(row.status || "active")}`;
+}
+
+function queryVolumeDisplay(row, field) {
+  const columns = { games: "current_games", opportunity: "current_opportunity", native_plays: "current_explosive_denominator", pass_attempts: "pass_attempts", pass_plays: "pass_play_count", rush_attempts: "rush_attempts", rush_plays: "rush_play_count", targets: "targets", target_plays: "target_play_count", receptions: "receptions", pass_yards: "pass_yards", rush_yards: "rush_yards", receiving_yards: "receiving_yards" };
+  return field ? number(row[columns[field]], 0) : "—";
+}
+
+function queryTableRow(row, index, source) {
+  const prospect = source === "rookie";
+  const rank = prospect ? row.board_rank : row.dynasty_rank;
+  const id = prospect ? row.player_id : row.asset_id;
+  const teamOrSchool = prospect ? (row.school || "Unknown school") : (row.team || "FA");
+  const metric = state.queryMetric;
+  const metricValue = queryValue(row, source, metric);
+  const detail = prospect
+    ? `${grade(row.combined_board_score || row.fantasy_grade_active)} board score · ${percent(row.probability_hgb_hurdle_entry_3yr)} entry`
+    : `${grade(row.dynasty_grade)} grade · ${score(row.dynasty_value_points)} value`;
+  return `<tr class="research-row" data-query-id="${html(id || "")}" data-query-type="${source}" data-query-season="${html(row.class_season || state.prospectSeason)}" data-query-asset-type="${html(row.asset_type || "nfl_player")}" tabindex="0">
+    <td class="rank-cell" data-label="Query rank"><strong>#${number(index + 1)}</strong><small>${rank ? `board #${number(rank)}` : "not ranked"}</small></td>
+    <td class="player-cell" data-label="Player"><div class="player-cell-inner">${playerHeadshot(row)}<div class="player-cell-copy">${tablePlayerName(row.athlete_name)}<span>${html(teamOrSchool)} · ${html(row.position || "—")}</span><small>${html(prospect ? row.snapshot_label || "current snapshot" : row.status || "active")}</small></div></div></td>
+    <td class="position-cell" data-label="Position"><b>${html(row.position || "—")}</b></td>
+    <td class="research-value-cell" data-label="Selected metric"><strong>${queryMetricFormat(metricValue, metric)}</strong><small>${queryMetricSubline(row, source, metric)}</small></td>
+    <td class="research-value-cell" data-label="Volume"><strong>${prospect ? queryVolumeDisplay(row, state.queryVolumeField) : number(row.trend_games, 0)}</strong><small>${prospect ? (state.queryVolumeField ? html($("#query-volume-field")?.selectedOptions?.[0]?.textContent || "volume") : "no volume floor") : `${number(row.trend_window || 4)}W trend games`}</small></td>
+    <td class="research-value-cell" data-label="Production"><strong>${prospect ? `${number(row.current_fp_per_game, 1)} FP/G` : `${number(row.current_fantasy_points_per_game ?? row.trend_season_ppg, 1)} PPR/G`}</strong><small>${prospect ? `${number(row.current_opportunity_per_game, 1)} opp/G` : `${signedValue(row.trend_ppr_delta, 1)} recent change`}</small></td>
+    <td class="research-value-cell" data-label="Advanced"><strong>${prospect ? `${number(row.current_position_epa_per_play, 2)} EPA/play` : `${signedValue(row.trend_role_delta, 1)} role Δ`}</strong><small>${prospect ? `${percent(row.current_explosive_rate)} explosive` : html(row.trend_evaluation || "stable profile")}</small></td>
+    <td class="research-value-cell" data-label="Model"><strong>${prospect ? percent(row.probability_hgb_hurdle_entry_3yr) : grade(row.dynasty_grade)}</strong><small>${html(detail)}</small></td>
+  </tr>`;
+}
+
+function researchTableHeader(label, sublabel) {
+  return `<th><span class="table-heading-name">${html(label)}</span><small class="table-heading-key">${html(sublabel)}</small></th>`;
+}
+
+function renderQueryTable(rows, source) {
+  if (!rows.length) {
+    $("#query-grid").innerHTML = "";
+    return;
+  }
+  $("#query-grid").innerHTML = `<table class="research-table"><thead><tr>${researchTableHeader("RANK", "QUERY ORDER")}${researchTableHeader("PLAYER", source === "rookie" ? "SCHOOL" : "TEAM")}${researchTableHeader("POS", "POSITION")}${researchTableHeader("METRIC", $("#query-metric")?.selectedOptions?.[0]?.textContent || "SELECTED")}${researchTableHeader("VOLUME", source === "rookie" ? "FLOOR" : "TREND GAMES")}${researchTableHeader("PRODUCTION", source === "rookie" ? "FP / GAME" : "CURRENT PPR")}${researchTableHeader("CONTEXT", source === "rookie" ? "EPA / PLAY" : "ROLE Δ")}${researchTableHeader("MODEL", source === "rookie" ? "ENTRY" : "GRADE")}</tr></thead><tbody>${rows.map((row, index) => queryTableRow(row, index, source)).join("")}</tbody></table>`;
+  initLazyHeadshots($("#query-grid"));
+}
+
+async function loadQueryLab() {
+  const requestId = ++state.activeRequest;
+  const source = state.querySource === "dynasty" ? "dynasty" : "rookie";
+  $("#query-grid").innerHTML = `<div class="loading-state"><span>Loading query rows…</span></div>`;
+  try {
+    let payload;
+    if (source === "rookie") {
+      const query = new URLSearchParams({ season: state.prospectSeason, pipeline: "rolling", snapshot_stage: "latest", pool: state.queryPool, position: state.queryPosition, sort: state.queryMetric === "draftability" ? "draftability" : state.queryMetric, direction: "desc", metric: state.queryMetric, metric_min: state.queryMetricMin, volume_field: state.queryVolumeField, volume_min: state.queryVolumeMin, q: state.querySearch });
+      payload = await request(`/api/prospects?${query}`);
+    } else {
+      const query = new URLSearchParams({ season: state.dynastySeason, format: state.dynastyFormat, prospect_season: state.dynastyProspectSeason, include_prospects: "true", prospect_model: "pre_draft", trend_window: state.moversTrendWindow || "4", position: state.queryPosition, sort: state.queryMetric, direction: "desc", metric: state.queryMetric, metric_min: state.queryMetricMin, q: state.querySearch });
+      payload = await request(`/api/dynasty?${query}`);
+    }
+    if (requestId !== state.activeRequest) return;
+    state.queryPayload = payload;
+    $("#query-count").textContent = number(payload.total);
+    $("#query-status").textContent = source === "rookie" ? "rolling snapshot · ranked by selected metric" : `${payload.summary?.dynasty_format_label || "Superflex"} · ranked by selected metric`;
+    $("#query-note").textContent = source === "rookie"
+      ? `${number(payload.total)} rows match · ${$("#query-metric")?.selectedOptions?.[0]?.textContent || "metric"}${state.queryMetricMin !== "" ? ` ≥ ${state.queryMetricMin}` : ""}${state.queryVolumeField && state.queryVolumeMin !== "" ? ` · ${$("#query-volume-field")?.selectedOptions?.[0]?.textContent} ≥ ${state.queryVolumeMin}` : ""}`
+      : `${number(payload.total)} rows match · ${$("#query-metric")?.selectedOptions?.[0]?.textContent || "metric"}${state.queryMetricMin !== "" ? ` ≥ ${state.queryMetricMin}` : ""} · trend window ${state.moversTrendWindow || "4"} weeks`;
+    renderQueryTable(payload.rows || [], source);
+    $("#query-empty").classList.toggle("hidden", Boolean(payload.rows?.length));
+  } catch (error) {
+    $("#query-grid").innerHTML = `<div class="error-state"><strong>Query unavailable.</strong><span>${html(error.message)}</span></div>`;
+    showToast(error.message);
+  }
+}
+
+const queryPresets = {
+  "wr-explosive": { source: "rookie", position: "WR", metric: "explosive_rate", metricMin: "0.15", volumeField: "native_plays", volumeMin: "100", pool: "all" },
+  "rb-rush-epa": { source: "rookie", position: "RB", metric: "rush_epa_play", metricMin: "0.10", volumeField: "rush_yards", volumeMin: "200", pool: "all" },
+  "wr-share": { source: "rookie", position: "WR", metric: "share", metricMin: "0.25", volumeField: "receiving_yards", volumeMin: "300", pool: "all" },
+  "dynasty-risers": { source: "dynasty", position: "ALL", metric: "trend_delta", metricMin: "3", volumeField: "", volumeMin: "", pool: "all" },
+};
+
+function applyQueryPreset(name) {
+  const preset = queryPresets[name];
+  if (!preset) return;
+  Object.assign(state, {
+    querySource: preset.source,
+    queryPosition: preset.position,
+    queryMetric: preset.metric,
+    queryMetricMin: preset.metricMin,
+    queryVolumeField: preset.volumeField,
+    queryVolumeMin: preset.volumeMin,
+    queryPool: preset.pool,
+    querySearch: "",
+  });
+  setSelectValue("query-source", state.querySource);
+  setSelectValue("query-position", state.queryPosition);
+  setSelectValue("query-pool", state.queryPool);
+  $("#query-metric-min").value = state.queryMetricMin;
+  $("#query-volume-min").value = state.queryVolumeMin;
+  $("#query-search").value = "";
+  syncQueryControls();
+  setSelectValue("query-metric", state.queryMetric);
+  setSelectValue("query-volume-field", state.queryVolumeField);
+  loadQueryLab();
+}
+
+function queryLinkURL() {
+  const params = new URLSearchParams({ source: state.querySource, position: state.queryPosition, metric: state.queryMetric, min: state.queryMetricMin, volume: state.queryVolumeField, volume_min: state.queryVolumeMin, pool: state.queryPool, q: state.querySearch });
+  const url = new URL(window.location.href);
+  url.hash = `query=${encodeURIComponent(params.toString())}`;
+  return url.toString();
+}
+
+function readQueryHash() {
+  if (!window.location.hash.startsWith("#query=")) return;
+  try {
+    const params = new URLSearchParams(decodeURIComponent(window.location.hash.slice(7)));
+    state.querySource = params.get("source") === "dynasty" ? "dynasty" : "rookie";
+    state.queryPosition = params.get("position") || "ALL";
+    state.queryMetric = params.get("metric") || state.queryMetric;
+    state.queryMetricMin = params.get("min") || "";
+    state.queryVolumeField = params.get("volume") || "";
+    state.queryVolumeMin = params.get("volume_min") || "";
+    state.queryPool = params.get("pool") || "boarded";
+    state.querySearch = params.get("q") || "";
+  } catch (error) {
+    // Ignore an old or malformed shared query URL.
+  }
+}
+
+function compareAssetKey(row) {
+  return String(row?.asset_id || "");
+}
+
+function compareLabel(row) {
+  return `${row.athlete_name || "Unknown"} · ${row.position || "—"} · ${row.team || "FA"}`;
+}
+
+function compareSelection(id) {
+  const value = String($(id)?.value || "").trim().toLowerCase();
+  if (!value) return null;
+  return state.compareUniverse.find((row) => compareLabel(row).toLowerCase() === value || String(row.asset_id).toLowerCase() === value || String(row.athlete_name || "").toLowerCase() === value) || null;
+}
+
+async function loadCompareUniverse() {
+  if (state.compareUniversePromise) return state.compareUniversePromise;
+  const positions = ["QB", "RB", "WR", "TE"];
+  state.compareUniversePromise = Promise.all(positions.map((position) => {
+    const query = new URLSearchParams({ season: state.dynastySeason, format: state.compareFormat, prospect_season: state.dynastyProspectSeason, include_prospects: "true", prospect_model: "pre_draft", trend_window: "4", position, sort: "value", direction: "desc" });
+    return request(`/api/dynasty?${query}`);
+  })).then((payloads) => {
+    const rows = payloads.flatMap((payload) => payload.rows || []);
+    const unique = new Map(rows.map((row) => [compareAssetKey(row), row]));
+    state.compareUniverse = [...unique.values()];
+    const counts = new Map();
+    state.compareUniverse.forEach((row) => counts.set(row.athlete_name, (counts.get(row.athlete_name) || 0) + 1));
+    $("#compare-players").innerHTML = state.compareUniverse.map((row) => `<option value="${html(compareLabel(row))}">${html(counts.get(row.athlete_name) > 1 ? row.asset_id : row.athlete_name)}</option>`).join("");
+    if (!state.compareLeft && state.compareUniverse[0]) state.compareLeft = compareLabel(state.compareUniverse[0]);
+    if (!state.compareRight && state.compareUniverse[1]) state.compareRight = compareLabel(state.compareUniverse[1]);
+    $("#compare-left").value = state.compareLeft;
+    $("#compare-right").value = state.compareRight;
+    return state.compareUniverse;
+  }).finally(() => { state.compareUniversePromise = null; });
+  return state.compareUniversePromise;
+}
+
+function compareValue(row, key) {
+  if (!row) return "—";
+  if (key === "rank") return row.dynasty_rank ? `#${number(row.dynasty_rank)}` : "—";
+  if (key === "position_rank") return row.position_rank ? `#${number(row.position_rank)}` : "—";
+  if (key === "value") return score(row.dynasty_value_points);
+  if (key === "grade") return grade(row.dynasty_grade);
+  if (key === "age") return number(row.current_age, 1);
+  if (key === "current_ppr") return number(row.current_fantasy_points_per_game ?? row.trend_season_ppg, 1);
+  if (key === "recent_ppr") return number(row.trend_ppr_avg, 1);
+  if (key === "ppr_delta") return signedValue(row.trend_ppr_delta, 1);
+  if (key === "role") return number(row.trend_role_avg, 1);
+  if (key === "role_delta") return signedValue(row.trend_role_delta, 1);
+  if (key === "availability") return percent(row.availability_rate);
+  if (key === "y1") return score(row.predicted_y1);
+  if (key === "y3") return score(row.predicted_y3);
+  if (key === "rookie_grade") return grade(row.rookie_conditional_grade);
+  if (key === "entry") return percent(row.rookie_entry_probability);
+  if (key === "status") return `${row.team || "FA"} · ${row.status || "active"}`;
+  return "—";
+}
+
+function compareValueClass(key, row) {
+  if (["ppr_delta", "role_delta"].includes(key)) return deltaTone(key === "ppr_delta" ? row?.trend_ppr_delta : row?.trend_role_delta);
+  return "";
+}
+
+function renderCompare() {
+  const left = compareSelection("#compare-left");
+  const right = compareSelection("#compare-right");
+  if (!left || !right) {
+    $("#compare-grid").innerHTML = `<div class="empty-state"><strong>Choose two players.</strong><span>Use the two search fields above to build a side-by-side comparison.</span></div>`;
+    return;
+  }
+  state.compareLeft = compareLabel(left);
+  state.compareRight = compareLabel(right);
+  const metrics = [["RANK", "rank"], ["POSITION RANK", "position_rank"], ["DYNASTY VALUE", "value"], ["DYNASTY GRADE", "grade"], ["CURRENT PPR / GAME", "current_ppr"], ["RECENT PPR / GAME", "recent_ppr"], ["PPR CHANGE", "ppr_delta"], ["ROLE / WEEK", "role"], ["ROLE CHANGE", "role_delta"], ["AGE", "age"], ["AVAILABILITY", "availability"], ["Y1 PROJECTION", "y1"], ["Y3 PROJECTION", "y3"], ["ROOKIE GRADE", "rookie_grade"], ["ROOKIE ENTRY", "entry"], ["STATUS", "status"]];
+  const header = (row) => `<div class="compare-player-head">${playerHeadshot(row, "compare-headshot")}<div><strong>${html(row.athlete_name)}</strong><small>${html(row.position || "—")} · ${html(row.team || "FA")}</small></div></div>`;
+  $("#compare-grid").innerHTML = `<table class="research-compare-table"><thead><tr><th>MEASURE</th><th>${header(left)}</th><th>${header(right)}</th></tr></thead><tbody>${metrics.map(([label, key]) => `<tr><th>${label}</th><td class="${compareValueClass(key, left)}">${html(compareValue(left, key))}</td><td class="${compareValueClass(key, right)}">${html(compareValue(right, key))}</td></tr>`).join("")}</tbody></table><div class="compare-footnote">Current ${html($("#compare-format")?.selectedOptions?.[0]?.textContent || "Superflex")} board · trend window 4 weeks · click either name in the board for the full player file.</div>`;
+  $("#compare-status").textContent = `${$("#compare-format")?.selectedOptions?.[0]?.textContent || "Superflex"} · ${left.position} vs ${right.position}`;
+}
+
+async function loadCompare() {
+  $("#compare-grid").innerHTML = `<div class="loading-state"><span>Loading comparison universe…</span></div>`;
+  try {
+    await loadCompareUniverse();
+    renderCompare();
+  } catch (error) {
+    $("#compare-grid").innerHTML = `<div class="error-state"><strong>Compare unavailable.</strong><span>${html(error.message)}</span></div>`;
+  }
+}
+
+function moverRow(row) {
+  const delta = row.trend_ppr_delta;
+  return `<button type="button" class="research-mover-row" data-mover-id="${html(row.asset_id || "")}" data-mover-type="${html(row.asset_type || "nfl_player")}"><span class="research-mover-name"><strong>${html(row.athlete_name)}</strong><small>${html(row.position || "—")} · ${html(row.team || "FA")}</small></span><span><strong>${number(row.trend_ppr_avg, 1)}</strong><small>PPR/G</small></span><span class="${deltaTone(delta)}"><strong>${signedValue(delta, 1)}</strong><small>vs prior</small></span><span class="${deltaTone(row.trend_role_delta)}"><strong>${signedValue(row.trend_role_delta, 1)}</strong><small>role Δ</small></span><span><strong>${html(row.trend_evaluation || "Stable profile")}</strong><small>${grade(row.dynasty_grade)} dynasty grade</small></span></button>`;
+}
+
+function renderMoverList(target, rows, emptyText) {
+  $(target).innerHTML = rows.length ? rows.map(moverRow).join("") : `<div class="research-list-empty">${html(emptyText)}</div>`;
+}
+
+async function loadMovers() {
+  $("#movers-rising").innerHTML = `<div class="loading-state"><span>Loading trend rows…</span></div>`;
+  $("#movers-falling").innerHTML = "";
+  const query = new URLSearchParams({ season: state.dynastySeason, format: state.dynastyFormat, prospect_season: state.dynastyProspectSeason, include_prospects: "false", prospect_model: "pre_draft", trend_window: state.moversTrendWindow, position: state.moversPosition, sort: "trend_delta", direction: "desc" });
+  try {
+    const payload = await request(`/api/dynasty?${query}`);
+    state.moversPayload = payload;
+    const rows = (payload.rows || []).filter((row) => numeric(row.trend_ppr_delta) !== null);
+    const rising = rows.filter((row) => Number(row.trend_ppr_delta) > 0).sort((a, b) => Number(b.trend_ppr_delta) - Number(a.trend_ppr_delta)).slice(0, 12);
+    const falling = rows.filter((row) => Number(row.trend_ppr_delta) < 0).sort((a, b) => Number(a.trend_ppr_delta) - Number(b.trend_ppr_delta)).slice(0, 12);
+    const roleUp = rows.filter((row) => Number(row.trend_role_delta) > 0).length;
+    const roleDown = rows.filter((row) => Number(row.trend_role_delta) < 0).length;
+    $("#movers-summary").innerHTML = [["RISING", rising.length, "production up"], ["FALLING", falling.length, "production down"], ["ROLE UP", roleUp, "recent role gaining"], ["ROLE DOWN", roleDown, "recent role shrinking"]].map(([label, value, note], index) => `<div class="research-summary-card ${index === 0 ? "is-positive" : index === 1 ? "is-negative" : ""}"><span>${label}</span><strong>${number(value)}</strong><small>${note}</small></div>`).join("");
+    $("#movers-status").textContent = `${payload.summary?.dynasty_format_label || "Superflex"} · ${state.moversTrendWindow}-week window`;
+    $("#movers-note").textContent = `${number(rows.length)} NFL players with a usable trend comparison · sorted by change in PPR / game · prospects excluded`;
+    renderMoverList("#movers-rising", rising, "No positive production changes in this cut.");
+    renderMoverList("#movers-falling", falling, "No negative production changes in this cut.");
+    $("#movers-method").innerHTML = `<div><span>WHAT IT MEASURES</span><strong>Adjacent production windows</strong><p>Recent PPR / game minus the prior window. A missed week is a zero in the weekly record.</p></div><div><span>ROLE CONTEXT</span><strong>Position-specific opportunity</strong><p>Role change is shown beside production so a hot or cold stretch has workload context.</p></div><div><span>MODEL USE</span><strong>Descriptive, not a new rank</strong><p>The page helps find players to investigate. Dynasty rank remains the value model’s output.</p></div>`;
+  } catch (error) {
+    $("#movers-rising").innerHTML = `<div class="error-state"><strong>Movers unavailable.</strong><span>${html(error.message)}</span></div>`;
     showToast(error.message);
   }
 }
@@ -2168,7 +2641,7 @@ function shareCardSvgLegacy(weeks, player, trend, metricKey) {
   const name = player.athlete_name || trend.athlete_name || "Player";
   const team = player.team || trend.team || player.team_name || player.school || "—";
   const position = player.position || trend.position || "—";
-  const headshot = String(player.headshot_url || "").trim();
+  const headshot = resolvedHeadshotUrl(player);
   const initials = playerInitials(name);
   const headshotMarkup = headshot
     ? `<image href="${html(headshot)}" x="58" y="128" width="214" height="252" preserveAspectRatio="xMidYMid slice" filter="url(#dillo-photo)" opacity="0.92"/>`
@@ -2200,7 +2673,7 @@ function shareCardSvgResearchPlate(weeks, player, trend, metricKey) {
   const name = player.athlete_name || trend.athlete_name || "Player";
   const team = player.team || trend.team || player.team_name || player.school || "—";
   const position = player.position || trend.position || "—";
-  const headshot = String(player.headshot_url || "").trim();
+  const headshot = resolvedHeadshotUrl(player);
   const brandMark = typeof window !== "undefined" && window.location?.href
     ? new URL("./assets/dillo-armadillo.png", window.location.href).href
     : "./assets/dillo-armadillo.png";
@@ -2234,7 +2707,7 @@ function shareCardSvgPoster(weeks, player, trend, metricKey) {
   const name = player.athlete_name || trend.athlete_name || "Player";
   const team = player.team || trend.team || player.team_name || player.school || "—";
   const position = player.position || trend.position || "—";
-  const headshot = String(player.headshot_url || "").trim();
+  const headshot = resolvedHeadshotUrl(player);
   const brandMark = typeof window !== "undefined" && window.location?.href
     ? new URL("./assets/dillo-armadillo.png", window.location.href).href
     : "./assets/dillo-armadillo.png";
@@ -2284,7 +2757,7 @@ function shareCardSvgPosterLegacy(weeks, player, trend, metricKey) {
   const name = player.athlete_name || trend.athlete_name || "Player";
   const team = player.team || trend.team || player.team_name || player.school || "—";
   const position = player.position || trend.position || "—";
-  const headshot = String(player.headshot_url || "").trim();
+  const headshot = resolvedHeadshotUrl(player);
   const brandMark = typeof window !== "undefined" && window.location?.href
     ? new URL("./assets/dillo-armadillo.png", window.location.href).href
     : "./assets/dillo-armadillo.png";
@@ -2334,7 +2807,7 @@ function shareCardSvg(weeks, player, trend, metricKey) {
   const team = player.team || trend.team || player.team_name || player.school || "—";
   const position = player.position || trend.position || "—";
   const season = calendarYear(trend.season || player.current_season);
-  const headshot = String(player.headshot_url || "").trim();
+  const headshot = resolvedHeadshotUrl(player);
   const brandMark = typeof window !== "undefined" && window.location?.href
     ? new URL("./assets/dillo-armadillo.png", window.location.href).href
     : "./assets/dillo-armadillo.png";
@@ -2373,7 +2846,7 @@ async function shareCardPngBlob(weeks, player, trend, metricKey) {
   const brandMark = typeof window !== "undefined" && window.location?.href
     ? new URL("./assets/dillo-armadillo.png", window.location.href).href
     : "./assets/dillo-armadillo.png";
-  const assets = [brandMark, String(player.headshot_url || "").trim()].filter(Boolean);
+  const assets = [brandMark, resolvedHeadshotUrl(player)].filter(Boolean);
   for (const asset of assets) {
     const escapedAsset = html(asset);
     try {
@@ -2612,12 +3085,21 @@ function bindControls() {
   $("#dynasty-prospect-season").addEventListener("change", (event) => { state.dynastyProspectSeason = event.target.value; loadDynasty(); });
   $("#dynasty-include-prospects").addEventListener("change", (event) => { state.dynastyIncludeProspects = event.target.checked; loadDynasty(); });
   $("#dynasty-trend-window")?.addEventListener("change", (event) => { state.dynastyTrendWindow = event.target.value; loadDynasty(); });
+  $("#dynasty-show-fringe").addEventListener("change", (event) => { state.dynastyShowFringe = event.target.checked; loadDynasty(); });
   $("#dynasty-post-draft")?.addEventListener("change", (event) => { state.dynastyPostDraft = event.target.checked; loadDynasty(); });
   $("#dynasty-position").addEventListener("change", (event) => { state.dynastyPosition = event.target.value; loadDynasty(); });
   $("#dynasty-sort").addEventListener("change", (event) => { state.dynastySort = event.target.value; state.dynastySortDirection = defaultDynastySortDirection(state.dynastySort); loadDynasty(); });
   $("#dynasty-metric").addEventListener("change", (event) => { state.dynastyMetric = event.target.value; loadDynasty(); });
   $("#dynasty-metric-min").addEventListener("input", (event) => { state.dynastyMetricMin = event.target.value; window.clearTimeout(bindControls.dynastyMetricTimer); bindControls.dynastyMetricTimer = window.setTimeout(loadDynasty, 240); });
   $("#dynasty-search").addEventListener("input", (event) => { state.dynastySearch = event.target.value; window.clearTimeout(bindControls.dynastyTimer); bindControls.dynastyTimer = window.setTimeout(loadDynasty, 220); });
+  $("#prospect-copy-cut").addEventListener("click", () => copyBoardCut("rookie"));
+  $("#dynasty-copy-cut").addEventListener("click", () => copyBoardCut("dynasty"));
+  $("#compare-format").addEventListener("change", (event) => { state.compareFormat = normalizeDynastyFormat(event.target.value); state.compareUniverse = []; state.compareUniversePromise = null; loadCompare(); });
+  $("#compare-left").addEventListener("input", (event) => { state.compareLeft = event.target.value; renderCompare(); });
+  $("#compare-right").addEventListener("input", (event) => { state.compareRight = event.target.value; renderCompare(); });
+  $("#movers-trend-window").addEventListener("change", (event) => { state.moversTrendWindow = event.target.value; loadMovers(); });
+  $("#movers-position").addEventListener("change", (event) => { state.moversPosition = event.target.value; loadMovers(); });
+  $("#movers-refresh").addEventListener("click", loadMovers);
   $("#manager-league-name").addEventListener("input", (event) => { state.managerLeague.leagueName = event.target.value || "My dynasty league"; saveManagerState(); });
   $("#manager-active-team").addEventListener("change", (event) => { state.managerLeague.activeTeamId = event.target.value; saveManagerState(); syncManagerControls(); queueManagerRefresh(); });
   $("#manager-add-team").addEventListener("click", addManagerTeam);
@@ -2672,6 +3154,10 @@ function bindControls() {
     if (row) openDynastyProfile(row);
   });
   $("#dynasty-grid").addEventListener("keydown", (event) => { const row = event.target.closest("[data-dynasty-id]"); if (row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openDynastyProfile(row); } });
+  $("#movers-view").addEventListener("click", (event) => {
+    const row = event.target.closest("[data-mover-id]");
+    if (row) openDynastyProfile({ dataset: { dynastyId: row.dataset.moverId, dynastyType: row.dataset.moverType || "nfl_player" } });
+  });
   $("#historical-grid").addEventListener("click", (event) => {
     const sortButton = event.target.closest("[data-historical-sort]");
     if (sortButton) toggleHistoricalSort(sortButton.dataset.historicalSort);
@@ -2710,11 +3196,37 @@ function bindControls() {
   $("#history-list").addEventListener("keydown", (event) => { const row = event.target.closest("[data-player-id]"); if (row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openProfile(row.dataset.playerId); } });
   $("#detail-close").addEventListener("click", closeProfile);
   $("#detail-backdrop").addEventListener("click", closeProfile);
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeProfile(); if (event.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) { event.preventDefault(); (state.mode === "prospects" ? $("#prospect-search") : state.mode === "historical" ? $("#historical-search") : state.mode === "dynasty" ? $("#dynasty-search") : state.mode === "manager" ? $("#manager-search") : $("#history-search")).focus(); } });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeProfile(); if (event.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) { event.preventDefault(); (state.mode === "prospects" ? $("#prospect-search") : state.mode === "historical" ? $("#historical-search") : state.mode === "dynasty" ? $("#dynasty-search") : state.mode === "compare" ? $("#compare-left") : state.mode === "manager" ? $("#manager-search") : $("#history-search")).focus(); } });
 }
 
 async function boot() {
   bindControls();
+  readBoardHash();
+  setSelectValue("prospect-season", state.prospectSeason);
+  setSelectValue("prospect-snapshot-stage", state.prospectSnapshotStage);
+  setSelectValue("prospect-pool", state.prospectPool);
+  setSelectValue("prospect-position", state.prospectPosition);
+  setSelectValue("prospect-tier", state.prospectTier);
+  setSelectValue("prospect-sort", state.prospectSort);
+  setSelectValue("prospect-metric", state.prospectMetric);
+  setSelectValue("prospect-volume-field", state.prospectVolumeField);
+  $("#prospect-metric-min").value = state.prospectMetricMin;
+  $("#prospect-volume-min").value = state.prospectVolumeMin;
+  $("#prospect-search").value = state.prospectSearch;
+  setSelectValue("dynasty-season", state.dynastySeason);
+  setSelectValue("dynasty-format", state.dynastyFormat);
+  setSelectValue("dynasty-prospect-season", state.dynastyProspectSeason);
+  setSelectValue("dynasty-position", state.dynastyPosition);
+  setSelectValue("dynasty-trend-window", state.dynastyTrendWindow);
+  setSelectValue("dynasty-sort", state.dynastySort);
+  setSelectValue("dynasty-metric", state.dynastyMetric);
+  $("#dynasty-show-fringe").checked = state.dynastyShowFringe;
+  $("#dynasty-include-prospects").checked = state.dynastyIncludeProspects;
+  $("#dynasty-metric-min").value = state.dynastyMetricMin;
+  $("#dynasty-search").value = state.dynastySearch;
+  setSelectValue("compare-format", state.compareFormat);
+  setSelectValue("movers-trend-window", state.moversTrendWindow);
+  setSelectValue("movers-position", state.moversPosition);
   if (staticSite) {
     document.body.classList.add("public-site");
     $$('[data-local-only="true"]').forEach((element) => element.remove());
@@ -2725,6 +3237,14 @@ async function boot() {
     if (brand) brand.textContent = "PUBLIC ROLLING SNAPSHOT";
     try {
       const manifest = await staticJSON("manifest.json");
+      try {
+        const localHeadshots = await staticJSON("headshots.json");
+        if (localHeadshots && typeof localHeadshots === "object" && !Array.isArray(localHeadshots)) {
+          headshotMap = localHeadshots;
+        }
+      } catch (error) {
+        // Older bundles can continue using their original remote headshot URLs.
+      }
       const updated = manifest.built_at ? new Date(manifest.built_at) : null;
       if (updated && !Number.isNaN(updated.getTime())) $("#site-updated").textContent = updated.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
     } catch (error) {
@@ -2774,7 +3294,17 @@ async function boot() {
       $("#dynasty-season").innerHTML = `<option value="${summary.active_model_season}">${summary.active_model_season}</option>`;
       setSelectValue("dynasty-season", state.dynastySeason);
     }
-    await loadProspects();
+    if (state.mode === "dynasty") {
+      $("#prospect-view").classList.add("hidden");
+      $("#dynasty-view").classList.remove("hidden");
+      $$('[data-mode]').forEach((button) => {
+        button.classList.toggle("active", button.dataset.mode === "dynasty");
+        button.setAttribute("aria-selected", button.dataset.mode === "dynasty" ? "true" : "false");
+      });
+      await loadDynasty();
+    } else {
+      await loadProspects();
+    }
   } catch (error) {
     showToast(error.message);
     $("#prospect-grid").innerHTML = `<div class="error-state"><strong>Dataset unavailable.</strong><span>${html(error.message)}</span></div>`;

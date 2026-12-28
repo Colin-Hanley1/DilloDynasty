@@ -9,11 +9,20 @@ The browser performs the remaining filtering and sorting client-side.
 from __future__ import annotations
 
 import argparse
+import hashlib
+from io import BytesIO
 import json
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.request import Request, urlopen
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - the public build can still run without the optional cache.
+    Image = None
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_SOURCE = ROOT / "web" / "static"
@@ -73,6 +82,84 @@ def clear_output(output: Path) -> None:
             child.unlink()
 
 
+class PublicHeadshotCache:
+    """Download small, deterministic headshot assets for the static bundle."""
+
+    CACHE_ROOT = ROOT / ".cache" / "public_headshots"
+    MAX_BYTES = 8 * 1024 * 1024
+    THUMBNAIL_SIZE = (96, 120)
+
+    def __init__(self, output: Path) -> None:
+        self.output = output
+        self.urls: set[str] = set()
+
+    def collect(self, payload: object) -> None:
+        if isinstance(payload, dict):
+            source = payload.get("headshot_url")
+            if source:
+                url = str(source).strip()
+                if url.startswith(("http://", "https://")):
+                    self.urls.add(url)
+            for value in payload.values():
+                self.collect(value)
+        elif isinstance(payload, list):
+            for value in payload:
+                self.collect(value)
+
+    @staticmethod
+    def filename(url: str) -> str:
+        return f"{hashlib.sha256(url.encode('utf-8')).hexdigest()[:20]}.webp"
+
+    def _download_one(self, url: str) -> bool:
+        self.CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+        target = self.CACHE_ROOT / self.filename(url)
+        if target.exists() and target.stat().st_size > 0:
+            return True
+        if Image is None:
+            return False
+
+        temporary = target.with_suffix(".tmp.webp")
+        try:
+            request = Request(url, headers={"User-Agent": "DilloDynasty public site build"})
+            with urlopen(request, timeout=15) as response:  # noqa: S310 - URLs come from the model data.
+                content = response.read(self.MAX_BYTES + 1)
+            if len(content) > self.MAX_BYTES:
+                return False
+            with Image.open(BytesIO(content)) as image:
+                image = image.convert("RGBA")
+                image.thumbnail(self.THUMBNAIL_SIZE, Image.Resampling.LANCZOS)
+                image.save(temporary, format="WEBP", quality=78, method=6)
+            temporary.replace(target)
+            return True
+        except Exception:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+            return False
+
+    def prepare(self) -> dict[str, str]:
+        if not self.urls:
+            return {}
+        if Image is None:
+            print("headshots: Pillow unavailable; using remote URLs")
+            return {}
+
+        public_dir = self.output / "assets" / "headshots"
+        public_dir.mkdir(parents=True, exist_ok=True)
+        urls = sorted(self.urls)
+        with ThreadPoolExecutor(max_workers=min(12, max(1, len(urls)))) as executor:
+            results = list(executor.map(self._download_one, urls))
+        successful = [url for url, ok in zip(urls, results) if ok]
+        for url in successful:
+            shutil.copyfile(self.CACHE_ROOT / self.filename(url), public_dir / self.filename(url))
+        print(f"headshots: cached {len(successful)}/{len(urls)} local thumbnails")
+        return {
+            url: f"./assets/headshots/{self.filename(url)}"
+            for url in successful
+        }
+
+
 def export_profiles(store: ModelStore, season: int, rows: list[dict], output: Path, profile_limit: int) -> int:
     written = 0
     for row in rows:
@@ -127,6 +214,7 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
     score_season = int(store.rolling_model.get("metrics", {}).get("score_season", 2026))
     data_root = output / "data"
     data_root.mkdir(parents=True, exist_ok=True)
+    headshots = PublicHeadshotCache(output)
     historical_payload: dict | None = None
     if HISTORICAL_ROOKIE_PATH.exists():
         historical_payload = _read_json(HISTORICAL_ROOKIE_PATH, {"classes": [], "rows": []})
@@ -138,6 +226,7 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
             }
             for row in historical_payload.get("rows", [])
         ]
+        headshots.collect(historical_payload)
         write_json(data_root / "historical-rookie-boards.json", historical_payload)
     if NFL_WEEKLY_TRENDS_PATH.exists():
         shutil.copyfile(NFL_WEEKLY_TRENDS_PATH, data_root / "dynasty-trends.json")
@@ -157,6 +246,7 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         })
         if not payload.get("rows"):
             continue
+        headshots.collect(payload)
         write_json(data_root / "prospects" / f"{score_season}-{stage}.json", compact_prospect_payload(payload))
         exported_stages.append(stage)
         if stage == "latest":
@@ -168,6 +258,7 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         "prospect_model": "pre_draft",
     })
     dynasty_season = dynasty.get("season", 2025)
+    headshots.collect(dynasty)
     write_json(data_root / "dynasty" / f"{dynasty_season}-{score_season}.json", dynasty)
     if str(dynasty_season) != "2025":
         # The frontend historically defaulted to 2025 for the active NFL view;
@@ -175,7 +266,11 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         write_json(data_root / "dynasty" / f"2025-{score_season}.json", dynasty)
 
     players = store.filtered_players({"season": "ALL", "position": "ALL", "sort": "production"})
+    headshots.collect(players)
     write_json(data_root / "players.json", players)
+
+    headshot_map = headshots.prepare()
+    write_json(data_root / "headshots.json", headshot_map)
 
     public_profiles = export_profiles(store, score_season, latest_rows, output, profile_limit)
     legacy_profiles = export_legacy_profiles(store, players.get("rows", []), output)
@@ -192,6 +287,9 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         "legacy_profile_count": legacy_profiles,
         "historical_profile_count": historical_profiles,
         "dynasty_count": dynasty.get("total", 0),
+        "headshot_count": len(headshot_map),
+        "headshot_format": "webp",
+        "headshot_dimensions": list(PublicHeadshotCache.THUMBNAIL_SIZE),
         "historical_rookie_classes": len(_read_json(HISTORICAL_ROOKIE_PATH).get("classes", [])) if HISTORICAL_ROOKIE_PATH.exists() else 0,
         "dynasty_trend_season": _read_json(NFL_WEEKLY_TRENDS_PATH).get("season") if NFL_WEEKLY_TRENDS_PATH.exists() else None,
         "dynasty_trend_week": _read_json(NFL_WEEKLY_TRENDS_PATH).get("as_of_week") if NFL_WEEKLY_TRENDS_PATH.exists() else None,
