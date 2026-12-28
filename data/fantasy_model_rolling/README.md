@@ -2,8 +2,8 @@
 
 This artifact evaluates players after each college season using only the
 production available through that snapshot. Historical snapshots are trained
-against four separate outcomes: draft probability, NFL-entry probability,
-useful three-year PPG probability, and conditional NFL PPG/games.
+against separate draft, NFL-entry, fantasy starter-caliber, and upper-tail
+elite-outcome probabilities, plus conditional NFL PPG/games.
 
 Build or refresh it with:
 
@@ -26,12 +26,15 @@ existing V5 board remains the default production pipeline; the web app exposes
 this artifact as **Rolling snapshots** for side-by-side testing. The rolling
 board uses support-based confidence, hierarchical shrinkage for sparse stages,
 separate PPG and availability estimates, a draftability adjustment, and a
-useful-PPG hurdle. Three-year value is allocated by the observed conditional
+fantasy starter-caliber PPG hurdle. Starter probability is factorized into NFL
+entry probability and starter probability conditional on entry. Elite outcome
+probability uses the 95th percentile of completed position-native NFL PPG as a
+separate upper-tail target. Three-year value is allocated by the observed conditional
 NFL PPR share for each fit rather than a fixed annual split. Grades and tiers
 are calibrated to current position cohorts (latest snapshots by position;
 historical snapshots by position/stage).
 Probability outputs use sigmoid calibration when the stage/position fit has
-enough examples, and `rolling_metrics.json` includes entry/useful/PPR backtest
+enough examples, and `rolling_metrics.json` includes entry/starter-caliber/PPR backtest
 metrics, calibration gaps, feature missingness, and fallback coverage.
 
 The snapshot feature set includes age, height, weight, team pass rate, team

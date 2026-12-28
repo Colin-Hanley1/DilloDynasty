@@ -1,5 +1,5 @@
 {
-  "model_version": "nfl_live_dynasty_v5_bayesian_game_posterior",
+  "model_version": "nfl_live_dynasty_v7_draft_capital_youth_prior",
   "as_of_season": 2026,
   "as_of_week": 16,
   "historical_game_rows": 72750,
@@ -19,6 +19,7 @@
       "WR": 4.0,
       "TE": 5.0
     },
+    "adaptive_prior_history_cap_games": 12.0,
     "likelihood_scales": {
       "QB": 10.99236373822748,
       "RB": 7.907383369333317,
@@ -40,6 +41,18 @@
       "1": 0.5,
       "2": 0.3,
       "3": 0.2
+    },
+    "draft_prior": {
+      "target_ppg": {
+        "QB": 15.5,
+        "RB": 9.5,
+        "WR": 9.5,
+        "TE": 7.0
+      },
+      "max_games": 8.0,
+      "decay_games": 10.0,
+      "rookie_board_path": "/Users/colinhanley/DynastyModel/data/fantasy_model_rolling/historical_rookie_boards.json",
+      "rookie_board_prior_rows": 1649
     }
   },
   "age_curve": {

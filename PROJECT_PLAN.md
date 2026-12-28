@@ -78,7 +78,7 @@ The model should be judged primarily by whether it improves rookie dynasty decis
 Use several outcomes instead of one ambiguous definition of “success.” Recommended initial targets:
 
 - **Early career production:** fantasy points per game and total fantasy points in seasons 1–3.
-- **Usability:** whether the player reaches a position-specific fantasy threshold in any of the first three seasons.
+- **Fantasy starter caliber:** whether the player reaches a position-specific fantasy starter threshold in any of the first three seasons.
 - **Peak outcome:** best single-season finish in the first three seasons.
 - **Durability/opportunity:** games played, games started, and meaningful offensive participation where data is available.
 - **Dynasty value proxy:** a weighted combination of age-adjusted production, fantasy finish, and multi-year usability.
@@ -93,7 +93,7 @@ Quarterbacks, running backs, wide receivers, and tight ends have different devel
 
 Maintain separate components:
 
-- **Prospect grade:** pre-draft talent and probability of useful NFL production.
+- **Prospect grade:** pre-draft talent and probability of fantasy starter-caliber NFL production.
 - **Situation adjustment:** draft capital, team, depth chart, and offensive environment.
 - **Market comparison:** consensus rookie ADP or rankings, if available.
 
@@ -470,7 +470,7 @@ Example grade interpretation:
 |---:|---|
 | 90–100 | Rare profile; strong dynasty priority absent extreme situation concerns |
 | 80–89 | Strong prospect; meaningful long-term dynasty appeal |
-| 70–79 | Useful prospect with clear strengths and notable questions |
+| 70–79 | Fantasy starter-caliber prospect with clear strengths and notable questions |
 | 60–69 | Developmental or situation-sensitive prospect |
 | Below 60 | Limited evidence or low projected dynasty value |
 

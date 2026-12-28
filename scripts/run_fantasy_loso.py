@@ -150,7 +150,7 @@ def score_split(
         output[f"fantasy_tier_{score}"] = pd.cut(
             output[grade],
             bins=[-np.inf, 40, 60, 75, 90, np.inf],
-            labels=["Fringe", "Developmental", "Useful", "Strong", "Elite"],
+            labels=["Fringe", "Developmental", "Fantasy Starter", "Strong", "Elite"],
         ).astype("string")
     return output, metrics
 

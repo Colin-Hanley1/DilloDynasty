@@ -37,6 +37,7 @@ BIRTHDAY_CACHE_PATH = ROOT / "data" / "player_birthdays.csv"
 HISTORICAL_ROOKIE_PATH = ROOT / "data" / "fantasy_model_rolling" / "historical_rookie_boards.json"
 NFL_WEEKLY_TRENDS_PATH = ROOT / "data" / "fantasy_model_active" / "nfl_weekly_trends.json"
 DRAFTABILITY_SAMPLE_GAMES = 4.0
+ADAPTIVE_NFL_PRIOR_HISTORY_CAP_GAMES = 12.0
 DRAFTABLE_SCORE_THRESHOLD = 0.55
 WATCH_SCORE_THRESHOLD = 0.35
 MARKET_SOURCE_DIR = ROOT / "data" / "market_sources"
@@ -45,6 +46,12 @@ BOARDED_PLAYERS_PATH = ROOT / "data" / "boarded_players.csv"
 BOARDED_PLAYERS_TEXT_PATH = ROOT / "data" / "boarded_players.txt"
 DYNASTY_POSITIONS = {"QB", "RB", "WR", "TE"}
 DYNASTY_VALUE_WEIGHTS = {1: 0.50, 2: 0.30, 3: 0.20}
+# Prospect values are expected dynasty values, not conditional ceilings. Keep
+# an unproven player's floor well below the live-player distribution and let
+# the modeled outcome probability determine how much of the comparable value
+# they receive.
+PROSPECT_UNPROVEN_VALUE_FLOOR = 0.35
+PROSPECT_OUTCOME_VALUE_WEIGHT = 0.55
 DYNASTY_FORMATS = {
     "superflex": {
         "label": "Superflex",
@@ -882,6 +889,14 @@ class ModelStore:
             "annual_weight_y2": row.get("annual_weight_y2"),
             "annual_weight_y3": row.get("annual_weight_y3"),
             "probability_hgb_hurdle_entry_3yr": row.get("probability_hgb_hurdle_entry_3yr"),
+            "probability_hgb_starter_y3": row.get("probability_hgb_starter_y3"),
+            "probability_hgb_starter_if_entry_y3": row.get("probability_hgb_starter_if_entry_y3"),
+            "probability_hgb_elite_y3": row.get("probability_hgb_elite_y3"),
+            "probability_hgb_elite_if_entry_y3": row.get("probability_hgb_elite_if_entry_y3"),
+            "probability_hgb_direct_useful_y3": row.get("probability_hgb_direct_useful_y3"),
+            "starter_ppg_threshold": row.get("starter_ppg_threshold"),
+            "elite_ppg_threshold": row.get("elite_ppg_threshold"),
+            "starter_model_fallback": row.get("starter_model_fallback"),
             "probability_hgb_useful_y3": row.get("probability_hgb_useful_y3"),
             "stage_model_fallback": row.get("stage_model_fallback"),
             "height_in": row.get("height_in"),
@@ -1305,7 +1320,7 @@ class ModelStore:
                     "similarity_distance": comp.get(comp_distance),
                     "future_3yr_ppr": comp.get("future_3yr_ppr"),
                     "future_3yr_ppg": comp.get("future_3yr_ppg"),
-                    "outcome_label": "Useful" if _truthy(comp.get("useful_3yr")) else "Not useful",
+                    "outcome_label": "Fantasy starter-caliber" if _truthy(comp.get("useful_3yr")) else "Below fantasy starter caliber",
                 })
         return _clean_record({
             **row.to_dict(),
@@ -1780,7 +1795,11 @@ class ModelStore:
                 sum(games * adjusted * recency for games, adjusted, recency in season_rows) / weighted_games
                 if weighted_games else float(replacement.get(position, 1.5))
             )
-            prior_games = prior_games_by_position[position]
+            base_prior_games = prior_games_by_position[position]
+            prior_games = base_prior_games * min(
+                1.0,
+                ADAPTIVE_NFL_PRIOR_HISTORY_CAP_GAMES / max(float(len(history)), 1.0),
+            )
             talent_rate = max(
                 (prior_games * float(replacement.get(position, 1.5)) + weighted_games * weighted_rate)
                 / max(prior_games + weighted_games, 1.0),
@@ -1897,6 +1916,19 @@ class ModelStore:
         out["experience_years"] = board["experience_years"]
         out["draft_round"] = board["draft_round"]
         out["draft_pick"] = board["draft_pick"]
+        for source in (
+            "draft_capital_prior_strength",
+            "draft_prior_signal",
+            "draft_prior_target_ppg",
+            "draft_prior_games",
+            "draft_prior_active",
+            "pre_draft_board_rank",
+            "pre_draft_position_rank",
+            "pre_draft_grade",
+            "pre_draft_prior_available",
+        ):
+            if source in board.columns:
+                out[source] = board[source]
         out["current_fantasy_points"] = board["fantasy_points_full_ppr"]
         for source, target in (
             ("current_age", "current_age"),
@@ -2018,6 +2050,17 @@ class ModelStore:
         use_rolling = self._rolling_prospect_dynasty_available(season, model_mode)
         if use_rolling:
             predictions = self._rolling_predictions_for_view(season, "latest")
+            # Keep the dynasty bridge on the same rolling prospect driver as
+            # the Rookie Board. Previously this path used the raw three-year
+            # production score while the Rookie Board used the combined
+            # draftability + normalized value + positional dominance score,
+            # which could move a player like CJ Carr from near the top of the
+            # Rookie Board to the middle of the dynasty prospect list.
+            predictions = self._assign_prediction_ranks(
+                predictions,
+                "pre_draft",
+                combined=True,
+            )
             # Keep the general dynasty universe stable while replacing the
             # prospect value source. Retain every legacy candidate, and add
             # only rolling rows that clear the model's explicit draftable
@@ -2058,6 +2101,11 @@ class ModelStore:
         out["experience_years"] = predictions.get(
             "experience_years", predictions.get("roster_experience_years", 0.0)
         )
+        out["rookie_board_rank"] = predictions.get("board_rank")
+        out["rookie_board_score"] = predictions.get(
+            "combined_board_score", predictions.get("primary_board_score_3yr")
+        )
+        out["rookie_board_rank_scope"] = predictions.get("rank_scope", "combined eligible pool")
         out["draft_round"] = predictions.get("draft_round")
         out["draft_pick"] = predictions.get("draft_pick")
         out["current_fantasy_points"] = 0.0
@@ -2086,10 +2134,44 @@ class ModelStore:
         # uncertainty risk. Preserve the prospect's horizon shape after this
         # level calibration so the combined board has a coherent unit.
         active_reference = self._active_dynasty_frame()
-        prospect_grade = pd.to_numeric(
-            predictions.get("fantasy_grade_active", predictions.get("fantasy_grade_absolute")),
+        # The active grade is a current-production cohort percentile. It is
+        # useful for the rookie table, but it compresses elite prospects when
+        # we translate them into the live dynasty value scale: Jeremiah-like
+        # players can have a strong historical grade while still landing in
+        # the middle of the current-production distribution. For the rolling
+        # bridge, preserve the separation that actually drives the rookie
+        # board. Use the position-relative primary board score as the main
+        # talent signal and the historical risk-adjusted grade as a modest
+        # stabilizer. The score ratio is square-rooted so the top prospect is
+        # rewarded for a real gap without making every above-average row look
+        # like a top-tier dynasty asset.
+        historical_grade = pd.to_numeric(
+            predictions.get(
+                "fantasy_grade_risk_adjusted",
+                predictions.get("fantasy_grade_absolute", predictions.get("fantasy_grade_active")),
+            ),
             errors="coerce",
-        ).fillna(50.0).clip(0.0, 100.0)
+        ).clip(0.0, 100.0)
+        board_grade_component = pd.Series(np.nan, index=predictions.index, dtype=float)
+        bridge_score_column = (
+            "combined_board_score"
+            if use_rolling and "combined_board_score" in predictions.columns
+            else "primary_board_score_3yr"
+        )
+        if bridge_score_column in predictions.columns:
+            board_scores = pd.to_numeric(predictions[bridge_score_column], errors="coerce").clip(lower=0.0)
+            board_position = predictions["final_position"].astype(str).str.upper()
+            board_max = board_scores.groupby(board_position).transform("max").replace(0.0, np.nan)
+            board_ratio = board_scores.div(board_max).clip(0.0, 1.0)
+            board_grade_component = board_ratio.pow(0.5).mul(100.0)
+        if board_grade_component.notna().any():
+            prospect_grade = board_grade_component.mul(0.80).add(historical_grade.mul(0.20))
+            prospect_grade = prospect_grade.fillna(board_grade_component).fillna(historical_grade)
+            bridge_grade_method = f"position-relative {bridge_score_column} + historical outcome grade"
+        else:
+            prospect_grade = historical_grade
+            bridge_grade_method = "historical outcome grade"
+        prospect_grade = prospect_grade.fillna(50.0).clip(0.0, 100.0)
         if use_rolling:
             entry_probability = pd.to_numeric(
                 predictions.get(
@@ -2123,7 +2205,25 @@ class ModelStore:
             else:
                 live_reference_values.append(float(np.quantile(position_values.to_numpy(), grade_value / 100.0)))
         live_reference = pd.Series(live_reference_values, index=predictions.index)
-        risk_multiplier = (0.62 + 0.38 * entry_probability) * uncertainty_penalty
+        if use_rolling and "probability_hgb_starter_y3" in predictions.columns:
+            # Entry alone is not enough for a dynasty valuation. A highly
+            # draftable prospect can still have a modest fantasy-starter
+            # probability, and an unproven player should not exceed an
+            # established elite merely because his upside grade is 100. Keep
+            # some entry signal, but let the factorized starter probability
+            # carry most of the uncertainty discount.
+            starter_probability = pd.to_numeric(
+                predictions["probability_hgb_starter_y3"], errors="coerce"
+            ).fillna(entry_probability).clip(0.02, 0.95)
+            outcome_probability = starter_probability.mul(0.65).add(entry_probability.mul(0.35))
+            risk_multiplier = (
+                PROSPECT_UNPROVEN_VALUE_FLOOR
+                + PROSPECT_OUTCOME_VALUE_WEIGHT * outcome_probability
+            ) * uncertainty_penalty
+        else:
+            starter_probability = entry_probability.copy()
+            outcome_probability = entry_probability.copy()
+            risk_multiplier = (0.62 + 0.38 * entry_probability) * uncertainty_penalty
         calibrated_value = live_reference * risk_multiplier
         scale = calibrated_value.div(raw_value.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(1.0)
         for horizon in (1, 2, 3):
@@ -2132,7 +2232,12 @@ class ModelStore:
         out["live_reference_value_points"] = live_reference
         out["prospect_risk_multiplier"] = risk_multiplier
         out["rookie_conditional_grade"] = prospect_grade
+        out["prospect_bridge_grade_component"] = historical_grade
+        out["prospect_board_score_component"] = board_grade_component
+        out["prospect_bridge_grade_method"] = bridge_grade_method
         out["rookie_entry_probability"] = entry_probability
+        out["rookie_starter_probability"] = starter_probability
+        out["rookie_outcome_probability"] = outcome_probability
         out["rookie_source_model"] = source_model
         out["dynasty_value_points"] = sum(
             DYNASTY_VALUE_WEIGHTS[horizon] * out[f"predicted_y{horizon}"]
@@ -4505,7 +4610,10 @@ class ModelStore:
                 "predicted_snapshot_conditional_3yr", "predicted_snapshot_expected_3yr", "predicted_snapshot_ceiling_3yr",
                 "predicted_snapshot_conditional_ppg_3yr", "predicted_snapshot_expected_ppg_3yr",
                 "predicted_snapshot_conditional_games_3yr", "predicted_snapshot_draft_adjusted_3yr",
-                "predicted_snapshot_ceiling_ppg_3yr", "confidence_factor", "probability_hgb_useful_y3",
+                "predicted_snapshot_ceiling_ppg_3yr", "confidence_factor", "probability_hgb_starter_y3",
+                "probability_hgb_starter_if_entry_y3", "probability_hgb_elite_y3", "probability_hgb_elite_if_entry_y3",
+                "probability_hgb_direct_useful_y3", "starter_ppg_threshold", "elite_ppg_threshold", "starter_model_fallback",
+                "probability_hgb_useful_y3",
                 "stage_model_fallback", "stage_shrinkage_weight", "stage_observed_rows",
                 "experience_gap_shrinkage_weight", "experience_gap_reference_rows",
                 "annual_weight_y1", "annual_weight_y2", "annual_weight_y3",
@@ -4631,6 +4739,8 @@ class ModelStore:
             "predicted_hgb_active_y1", "predicted_hgb_active_y2", "predicted_hgb_active_y3",
             "probability_hgb_hurdle_entry_y1", "probability_hgb_hurdle_entry_y2", "probability_hgb_hurdle_entry_y3",
             "probability_hgb_useful_if_active_y1", "probability_hgb_useful_if_active_y2", "probability_hgb_useful_if_active_y3",
+            "probability_hgb_starter_y3", "probability_hgb_starter_if_entry_y3", "probability_hgb_elite_y3",
+            "probability_hgb_elite_if_entry_y3", "probability_hgb_direct_useful_y3", "starter_ppg_threshold", "elite_ppg_threshold",
             "predicted_hgb_ceiling_y1", "predicted_hgb_ceiling_y2", "predicted_hgb_ceiling_y3",
             "predicted_blend_hurdle_y1", "predicted_blend_hurdle_y2", "predicted_blend_hurdle_y3",
             "probability_blend_hurdle_entry_y1", "probability_blend_hurdle_entry_y2", "probability_blend_hurdle_entry_y3",

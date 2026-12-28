@@ -24,6 +24,7 @@ DEFAULT_WEEKLY_DIR = ROOT / "data" / "source" / "nflverse"
 DEFAULT_PLAYERS_PATH = DEFAULT_WEEKLY_DIR / "players.parquet"
 DEFAULT_LINKAGE_PATH = ROOT / "data" / "nfl_outcomes" / "player_linkage.parquet"
 DEFAULT_OUTPUT_DIR = ROOT / "data" / "fantasy_model_active"
+DEFAULT_ROOKIE_BOARD_PATH = ROOT / "data" / "fantasy_model_rolling" / "historical_rookie_boards.json"
 POSITIONS = ("QB", "RB", "WR", "TE")
 HORIZONS = (1, 2, 3)
 REGULAR_SEASON_GAMES = 17.0
@@ -31,13 +32,26 @@ EWMA_HALFLIFE_GAMES = 8.0
 VALUE_WEIGHTS = {1: 0.50, 2: 0.30, 3: 0.20}
 AVAILABILITY_WEIGHT = 0.25
 BAYESIAN_PRIOR_GAMES = {"QB": 4.0, "RB": 4.0, "WR": 4.0, "TE": 5.0}
-MODEL_VERSION = "nfl_live_dynasty_v5_bayesian_game_posterior"
+MODEL_VERSION = "nfl_live_dynasty_v7_draft_capital_youth_prior"
 # A rostered player with no NFL game history is not an average player-game.
 # The old prior used the median of observed game rows, which is heavily
 # starter-selected and incorrectly projected untouched backup QBs at starter
 # rates. These are replacement-level PPR/game priors used only until the
 # player accumulates meaningful NFL history.
 REPLACEMENT_PPG = {"QB": 3.0, "RB": 1.5, "WR": 1.5, "TE": 1.0}
+# Replacement-level shrinkage is useful for a player with little NFL history,
+# but a fixed prior remains too influential after many seasons because the
+# performance likelihood is recency-weighted. Cap the prior's effective career
+# sample so established producers are driven by their own history.
+ADAPTIVE_PRIOR_HISTORY_CAP_GAMES = 12.0
+# A small NFL sample should not erase a strong entry signal. These targets are
+# expected PPR points per game for a high-capital entrant, not ceilings. The
+# draft prior decays exponentially as the player accumulates NFL games, so it
+# primarily protects rookies and second-year players from replacement-level
+# shrinkage and then gets out of the way.
+DRAFT_PRIOR_TARGET_PPG = {"QB": 15.5, "RB": 9.5, "WR": 9.5, "TE": 7.0}
+DRAFT_PRIOR_MAX_GAMES = 8.0
+DRAFT_PRIOR_DECAY_GAMES = 10.0
 
 # These are deliberately smooth, conservative age priors. They are not meant
 # to claim that every player follows the same curve; they remove the survivor
@@ -151,6 +165,53 @@ def read_linkage(path: Path) -> pd.DataFrame:
     return linkage.drop_duplicates("nfl_gsis_id", keep="first")
 
 
+def read_rookie_board_priors(path: Path) -> dict[str, dict[str, float | None]]:
+    """Load the latest available pre-draft signal keyed by college player ID."""
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    rows = payload.get("rows", []) if isinstance(payload, dict) else []
+    priors: dict[str, dict[str, float | None]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        player_id = str(row.get("player_id") or "").strip()
+        if not player_id:
+            continue
+        priors[player_id] = {
+            "pre_draft_board_rank": pd.to_numeric(row.get("board_rank"), errors="coerce"),
+            "pre_draft_position_rank": pd.to_numeric(row.get("position_rank"), errors="coerce"),
+            "pre_draft_grade": pd.to_numeric(
+                row.get("capital_adjusted_grade", row.get("historical_grade")),
+                errors="coerce",
+            ),
+            "pre_draft_score": pd.to_numeric(
+                row.get("capital_adjusted_score", row.get("primary_board_score_3yr")),
+                errors="coerce",
+            ),
+        }
+    return priors
+
+
+def draft_capital_strength(draft_round: object, draft_pick: object) -> float:
+    """Convert draft slot into a smooth 0-1 prior strength."""
+    round_value = pd.to_numeric(draft_round, errors="coerce")
+    pick_value = pd.to_numeric(draft_pick, errors="coerce")
+    if pd.isna(round_value) or pd.isna(pick_value):
+        return 0.0
+    round_number = int(round_value)
+    pick_number = max(float(pick_value), 1.0)
+    if round_number == 1:
+        return float(np.clip(np.exp(-(pick_number - 1.0) / 28.0), 0.0, 1.0))
+    round_starts = {2: 33.0, 3: 65.0, 4: 102.0, 5: 140.0, 6: 178.0, 7: 216.0}
+    base_strength = {2: 0.55, 3: 0.36, 4: 0.24, 5: 0.15, 6: 0.10, 7: 0.07}.get(round_number, 0.04)
+    round_start = round_starts.get(round_number, pick_number)
+    return float(np.clip(base_strength * np.exp(-max(pick_number - round_start, 0.0) / 35.0), 0.0, 1.0))
+
+
 def read_current_roster(weekly_dir: Path, as_of_season: int | None = None) -> tuple[pd.DataFrame, int, int]:
     path = weekly_dir / f"roster_weekly_{as_of_season}.parquet" if as_of_season else None
     if path is None or not path.exists():
@@ -235,6 +296,7 @@ def player_live_record(
     as_of_season: int,
     baselines: dict[str, float],
     likelihood_scales: dict[str, float],
+    rookie_board_priors: dict[str, dict[str, float | None]],
 ) -> dict[str, object]:
     position = str(roster_row["position"]).upper()
     player_id = str(roster_row["gsis_id"])
@@ -288,15 +350,12 @@ def player_live_record(
             / weighted_games
         ) if weighted_games else 0.0
 
-    prior_games = BAYESIAN_PRIOR_GAMES[position]
+    base_prior_games = BAYESIAN_PRIOR_GAMES[position]
+    prior_games = base_prior_games * min(
+        1.0,
+        ADAPTIVE_PRIOR_HISTORY_CAP_GAMES / max(float(history_games), 1.0),
+    )
     likelihood_scale = likelihood_scales[position]
-    posterior_weight = prior_games + weighted_games
-    posterior_mean = (
-        prior_games * baselines[position] + weighted_games * weighted_rate
-    ) / posterior_weight
-    posterior_sd = likelihood_scale / np.sqrt(posterior_weight)
-    talent_rate = max(float(posterior_mean), 0.0)
-    reliability = float(np.clip(weighted_games / posterior_weight, 0.0, 0.90))
 
     season_games = history.groupby("season")["game_id"].nunique().sort_index()
     recent_seasons = season_games.reindex(range(as_of_season - 2, as_of_season + 1), fill_value=0.0)
@@ -318,6 +377,54 @@ def player_live_record(
     current_ppr = float(current["ppr"].sum()) if not current.empty else 0.0
     current_games = int(current["game_id"].nunique()) if not current.empty else 0
     current_ppg = current_ppr / current_games if current_games else 0.0
+    if effective_games >= 18 and current_games >= 8:
+        uncertainty = "Low"
+    elif effective_games >= 8 and current_games >= 5:
+        uncertainty = "Moderate"
+    elif effective_games >= 3:
+        uncertainty = "High"
+    else:
+        uncertainty = "Very high"
+    linkage_row = linkage[linkage["nfl_gsis_id"].eq(player_id)]
+    college_id = linkage_row.iloc[0].get("college_player_id") if not linkage_row.empty else None
+    rookie_prior = rookie_board_priors.get(str(college_id or ""), {})
+    draft_strength = draft_capital_strength(
+        metadata_row.get("draft_round"),
+        metadata_row.get("draft_pick"),
+    )
+    pre_draft_grade = pd.to_numeric(rookie_prior.get("pre_draft_grade"), errors="coerce")
+    pre_draft_quality = float(np.clip(pre_draft_grade / 100.0, 0.0, 1.0)) if pd.notna(pre_draft_grade) else np.nan
+    if pd.notna(pre_draft_quality):
+        draft_signal = 0.70 * draft_strength + 0.30 * pre_draft_quality
+    else:
+        draft_signal = draft_strength
+    draft_prior_games = float(
+        DRAFT_PRIOR_MAX_GAMES
+        * draft_signal
+        * np.exp(-history_games / DRAFT_PRIOR_DECAY_GAMES)
+    )
+    draft_target_ppg = float(
+        baselines[position]
+        + draft_signal * (DRAFT_PRIOR_TARGET_PPG[position] - baselines[position])
+    )
+    # Use the draft prior as the expected-performance prior when it is
+    # materially stronger than the normal replacement prior. This matters
+    # most for a high-capital rookie whose short NFL sample is too small to
+    # identify him. The prior's sample weight still decays quickly with NFL
+    # history, so actual performance takes over and established players are
+    # not moved by stale draft information.
+    draft_prior_active = draft_prior_games >= 0.50 * prior_games
+    effective_prior_games = prior_games + draft_prior_games if draft_prior_active else prior_games
+    prior_rate = draft_target_ppg if draft_prior_active else baselines[position]
+
+    posterior_weight = effective_prior_games + weighted_games
+    posterior_mean = (
+        effective_prior_games * prior_rate + weighted_games * weighted_rate
+    ) / max(posterior_weight, 1.0)
+    posterior_sd = likelihood_scale / np.sqrt(max(posterior_weight, 1.0))
+    talent_rate = max(float(posterior_mean), 0.0)
+    reliability = float(np.clip(weighted_games / max(posterior_weight, 1.0), 0.0, 0.90))
+
     # Dynasty value is intentionally rate-first. A player who is excellent
     # when active should not be ranked below a merely adequate player just
     # because one recent injury lowered his historical availability. Keep
@@ -338,16 +445,6 @@ def player_live_record(
         future[f"predicted_y{horizon}_low"] = future[f"projected_ppg_y{horizon}_low"] * REGULAR_SEASON_GAMES * effective_availability
         future[f"predicted_y{horizon}_high"] = future[f"projected_ppg_y{horizon}_high"] * REGULAR_SEASON_GAMES * effective_availability
     value = sum(VALUE_WEIGHTS[horizon] * future[f"predicted_y{horizon}"] for horizon in HORIZONS)
-    if effective_games >= 18 and current_games >= 8:
-        uncertainty = "Low"
-    elif effective_games >= 8 and current_games >= 5:
-        uncertainty = "Moderate"
-    elif effective_games >= 3:
-        uncertainty = "High"
-    else:
-        uncertainty = "Very high"
-    linkage_row = linkage[linkage["nfl_gsis_id"].eq(player_id)]
-    college_id = linkage_row.iloc[0].get("college_player_id") if not linkage_row.empty else None
 
     record: dict[str, object] = {
         "player_id": player_id,
@@ -375,7 +472,17 @@ def player_live_record(
         "history_games": history_games,
         "posterior_effective_games": effective_games,
         "posterior_weighted_games": weighted_games,
-        "posterior_prior_games": prior_games,
+        "posterior_prior_games": effective_prior_games,
+        "replacement_prior_games": prior_games,
+        "draft_prior_games": draft_prior_games,
+        "draft_prior_active": draft_prior_active,
+        "draft_capital_prior_strength": draft_strength,
+        "draft_prior_signal": draft_signal,
+        "draft_prior_target_ppg": draft_target_ppg,
+        "pre_draft_board_rank": rookie_prior.get("pre_draft_board_rank"),
+        "pre_draft_position_rank": rookie_prior.get("pre_draft_position_rank"),
+        "pre_draft_grade": pre_draft_grade,
+        "pre_draft_prior_available": bool(rookie_prior),
         "posterior_likelihood_scale": likelihood_scale,
         "posterior_age_adjusted_ppr_per_game": talent_rate,
         "posterior_age_adjusted_ppr_sd": posterior_sd,
@@ -408,6 +515,7 @@ def build_board(
     players: pd.DataFrame,
     linkage: pd.DataFrame,
     as_of_season: int,
+    rookie_board_priors: dict[str, dict[str, float | None]],
 ) -> pd.DataFrame:
     enriched = add_age_features(games, players)
     baselines = position_baselines(enriched)
@@ -424,6 +532,7 @@ def build_board(
             as_of_season,
             baselines,
             likelihood_scales,
+            rookie_board_priors,
         ))
     board = pd.DataFrame(records)
     board["dynasty_grade"] = board.groupby("position")["dynasty_value_points"].rank(pct=True, method="average").mul(100.0).round(1)
@@ -442,6 +551,7 @@ def main() -> None:
     parser.add_argument("--weekly-dir", type=Path, default=DEFAULT_WEEKLY_DIR)
     parser.add_argument("--players-path", type=Path, default=DEFAULT_PLAYERS_PATH)
     parser.add_argument("--linkage-path", type=Path, default=DEFAULT_LINKAGE_PATH)
+    parser.add_argument("--rookie-board-path", type=Path, default=DEFAULT_ROOKIE_BOARD_PATH)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--as-of-season", type=int, default=None)
     args = parser.parse_args()
@@ -459,7 +569,8 @@ def main() -> None:
     if roster.empty:
         raise ValueError(f"No current roster rows were found for {as_of}.")
 
-    board = build_board(games, roster, players, linkage, as_of)
+    rookie_board_priors = read_rookie_board_priors(args.rookie_board_path)
+    board = build_board(games, roster, players, linkage, as_of, rookie_board_priors)
     board.to_csv(args.output_dir / "nfl_dynasty_board.csv", index=False)
     board.to_parquet(args.output_dir / "nfl_dynasty_predictions.parquet", index=False)
     metrics = {
@@ -473,11 +584,19 @@ def main() -> None:
             "ewma_halflife_games": EWMA_HALFLIFE_GAMES,
             "posterior": "Normal prior + recency-weighted Normal game likelihood",
             "prior_games": BAYESIAN_PRIOR_GAMES,
+            "adaptive_prior_history_cap_games": ADAPTIVE_PRIOR_HISTORY_CAP_GAMES,
             "likelihood_scales": position_likelihood_scales(add_age_features(games, players)),
             "availability_prior": {"alpha": 2.0, "beta": 2.0},
             "availability_weight_in_value": AVAILABILITY_WEIGHT,
             "replacement_ppg": REPLACEMENT_PPG,
             "value_weights": VALUE_WEIGHTS,
+            "draft_prior": {
+                "target_ppg": DRAFT_PRIOR_TARGET_PPG,
+                "max_games": DRAFT_PRIOR_MAX_GAMES,
+                "decay_games": DRAFT_PRIOR_DECAY_GAMES,
+                "rookie_board_path": str(args.rookie_board_path),
+                "rookie_board_prior_rows": len(rookie_board_priors),
+            },
         },
         "age_curve": AGE_CURVES,
         "board": str(args.output_dir / "nfl_dynasty_board.csv"),

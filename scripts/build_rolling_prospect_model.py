@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 POSITIONS = ("QB", "RB", "WR", "TE")
 HORIZONS = (1, 2, 3)
 USEFUL_PPG_THRESHOLDS = {"QB": 15.0, "RB": 10.0, "WR": 9.0, "TE": 8.0}
+ELITE_PPG_PERCENTILE = 0.95
 STAGE_PRIOR_ROWS = 60.0
 DRAFTABILITY_SAMPLE_GAMES = 4.0
 DRAFTABILITY_SAMPLE_CONFIDENCE_MIN = 0.55
@@ -599,6 +600,14 @@ def usable_features(frame: pd.DataFrame) -> list[str]:
     return [column for column in FEATURE_COLUMNS if column in frame.columns and frame[column].notna().any()]
 
 
+def elite_ppg_threshold(position: str, entrants: pd.DataFrame) -> float:
+    """Return a position-native upper-tail PPG threshold for the elite outcome."""
+    values = pd.to_numeric(entrants.get("future_3yr_ppg"), errors="coerce").dropna()
+    if values.empty:
+        return float(USEFUL_PPG_THRESHOLDS[position])
+    return float(max(USEFUL_PPG_THRESHOLDS[position], values.quantile(ELITE_PPG_PERCENTILE)))
+
+
 def percentile(value: pd.Series, reference: pd.Series) -> pd.Series:
     if not isinstance(value, pd.Series):
         value = pd.Series(value)
@@ -725,12 +734,17 @@ def fit_stage_position(
         return pd.DataFrame(), {"position": position, "stage": stage, "training_rows": 0, "score_rows": int(len(score))}
 
     train["useful_3yr"] = train["future_3yr_ppg"].ge(USEFUL_PPG_THRESHOLDS[position]).astype(int)
+    entrant_outcomes = train[train["nfl_entry_3yr"].eq(True) & train["future_3yr_complete"].eq(True)].copy()
+    elite_threshold = elite_ppg_threshold(position, entrant_outcomes)
+    train["elite_3yr"] = train["future_3yr_ppg"].ge(elite_threshold).astype(int)
     stage_rows = train[train["model_stage"].eq(stage)].copy()
     stage_rows["useful_3yr"] = stage_rows["future_3yr_ppg"].ge(USEFUL_PPG_THRESHOLDS[position]).astype(int)
+    stage_rows["elite_3yr"] = stage_rows["future_3yr_ppg"].ge(elite_threshold).astype(int)
     stage_observed_rows = len(stage_rows)
     fallback = stage_observed_rows < STAGE_PRIOR_ROWS
     stage_train = stage_rows.copy() if not fallback else train.copy()
     stage_train["useful_3yr"] = stage_train["future_3yr_ppg"].ge(USEFUL_PPG_THRESHOLDS[position]).astype(int)
+    stage_train["elite_3yr"] = stage_train["future_3yr_ppg"].ge(elite_threshold).astype(int)
     stage_shrinkage_weight = (
         stage_observed_rows / (stage_observed_rows + STAGE_PRIOR_ROWS)
         if fallback
@@ -751,7 +765,29 @@ def fit_stage_position(
     p_drafted = probability("drafted")
     p_entry_y1 = probability("nfl_entry_y1")
     p_entry_3yr = probability("nfl_entry_3yr")
-    p_useful = probability("useful_3yr")
+    p_direct_useful = probability("useful_3yr")
+
+    # Model fantasy-starter and elite outcomes conditional on reaching the
+    # NFL. This prevents the outcome probability from using one classifier to
+    # blend league entry and on-field performance into a single cohort-heavy
+    # number.
+    starter_train = stage_train[
+        stage_train["nfl_entry_3yr"].eq(True) & stage_train["future_3yr_complete"].eq(True)
+    ].copy()
+    starter_model_fallback = False
+    if len(starter_train) < 30 or starter_train["useful_3yr"].nunique() < 2:
+        starter_train = entrant_outcomes.copy()
+        starter_model_fallback = True
+
+    def conditional_probability(target: str, fallback: np.ndarray) -> np.ndarray:
+        if starter_train.empty or target not in starter_train or starter_train[target].nunique() < 2:
+            return fallback.copy()
+        columns = usable_features(starter_train)
+        model = fit_classifier(starter_train[columns], starter_train[target])
+        return model.predict_proba(score[columns])[:, 1]
+
+    p_starter_if_entry = conditional_probability("useful_3yr", p_direct_useful)
+    p_elite_if_entry = conditional_probability("elite_3yr", p_direct_useful)
 
     if fallback:
         shrink_reference = stage_rows if not stage_rows.empty else train
@@ -763,7 +799,7 @@ def fit_stage_position(
         p_drafted = stage_shrinkage_weight * p_drafted + (1.0 - stage_shrinkage_weight) * empirical_rate("drafted")
         p_entry_y1 = stage_shrinkage_weight * p_entry_y1 + (1.0 - stage_shrinkage_weight) * empirical_rate("nfl_entry_y1")
         p_entry_3yr = stage_shrinkage_weight * p_entry_3yr + (1.0 - stage_shrinkage_weight) * empirical_rate("nfl_entry_3yr")
-        p_useful = stage_shrinkage_weight * p_useful + (1.0 - stage_shrinkage_weight) * empirical_rate("useful_3yr")
+        p_direct_useful = stage_shrinkage_weight * p_direct_useful + (1.0 - stage_shrinkage_weight) * empirical_rate("useful_3yr")
 
     conditional = stage_train[stage_train["nfl_entry_3yr"].eq(True) & stage_train["future_3yr_complete"].eq(True)].copy()
     if len(conditional) < 30:
@@ -861,16 +897,26 @@ def fit_stage_position(
                 values = pd.to_numeric(reference[target], errors="coerce").dropna()
                 return float(values.mean()) if not values.empty else 0.0
 
+            def conditional_reference_rate(target: str) -> float:
+                values = pd.to_numeric(conditional_reference[target], errors="coerce").dropna()
+                return float(values.mean()) if not values.empty else 0.0
+
             p_drafted[positions] = gap_weight * p_drafted[positions] + (1.0 - gap_weight) * reference_rate("drafted")
             p_entry_y1[positions] = gap_weight * p_entry_y1[positions] + (1.0 - gap_weight) * reference_rate("nfl_entry_y1")
             p_entry_3yr[positions] = gap_weight * p_entry_3yr[positions] + (1.0 - gap_weight) * reference_rate("nfl_entry_3yr")
-            p_useful[positions] = gap_weight * p_useful[positions] + (1.0 - gap_weight) * reference_rate("useful_3yr")
+            p_direct_useful[positions] = gap_weight * p_direct_useful[positions] + (1.0 - gap_weight) * reference_rate("useful_3yr")
+            p_starter_if_entry[positions] = gap_weight * p_starter_if_entry[positions] + (1.0 - gap_weight) * conditional_reference_rate("useful_3yr")
+            p_elite_if_entry[positions] = gap_weight * p_elite_if_entry[positions] + (1.0 - gap_weight) * conditional_reference_rate("elite_3yr")
             ppg_reference = float(pd.to_numeric(conditional_reference["future_3yr_ppg"], errors="coerce").mean())
             games_reference = float(pd.to_numeric(conditional_reference["future_3yr_games"], errors="coerce").mean())
             conditional_ppg.iloc[positions] = gap_weight * conditional_ppg.iloc[positions] + (1.0 - gap_weight) * ppg_reference
             conditional_games.iloc[positions] = gap_weight * conditional_games.iloc[positions] + (1.0 - gap_weight) * games_reference
             experience_gap_applied[positions] = True
 
+    p_starter_if_entry = np.clip(p_starter_if_entry, 0.0, 1.0)
+    p_elite_if_entry = np.minimum(np.clip(p_elite_if_entry, 0.0, 1.0), p_starter_if_entry)
+    p_starter = np.clip(p_entry_3yr * p_starter_if_entry, 0.0, 1.0)
+    p_elite = np.clip(p_entry_3yr * p_elite_if_entry, 0.0, 1.0)
     raw_expected = p_entry_3yr * conditional_ppg * conditional_games
     draft_adjusted = raw_expected * (0.75 + 0.25 * p_drafted)
     support_confidence = np.sqrt(stage_observed_rows / (stage_observed_rows + STAGE_PRIOR_ROWS)) if stage_observed_rows else 0.0
@@ -915,9 +961,19 @@ def fit_stage_position(
     out["probability_hgb_hurdle_entry_y1"] = p_entry_y1
     out["probability_hgb_hurdle_entry_3yr"] = p_entry_3yr
     out["probability_profile_adjusted_entry_y1"] = p_entry_y1
-    out["probability_hgb_useful_y3"] = p_useful
-    out["probability_hgb_hurdle_useful_y3"] = p_useful
-    out["probability_hgb_useful_if_active_y1"] = p_useful
+    out["probability_hgb_direct_useful_y3"] = p_direct_useful
+    out["probability_hgb_starter_y3"] = p_starter
+    out["probability_hgb_starter_if_entry_y3"] = p_starter_if_entry
+    out["probability_hgb_elite_y3"] = p_elite
+    out["probability_hgb_elite_if_entry_y3"] = p_elite_if_entry
+    # Keep the legacy field as a compatibility alias for the factorized
+    # fantasy-starter outcome. New consumers should use probability_hgb_starter_y3.
+    out["probability_hgb_useful_y3"] = p_starter
+    out["probability_hgb_hurdle_useful_y3"] = p_starter
+    out["probability_hgb_useful_if_active_y1"] = np.clip(p_starter_if_entry, 0.0, 1.0)
+    out["starter_ppg_threshold"] = float(USEFUL_PPG_THRESHOLDS[position])
+    out["elite_ppg_threshold"] = float(elite_threshold)
+    out["starter_model_fallback"] = starter_model_fallback
     out["predicted_snapshot_conditional_ppg_3yr"] = conditional_ppg
     out["predicted_snapshot_expected_ppg_3yr"] = p_entry_3yr * conditional_ppg
     out["predicted_snapshot_conditional_games_3yr"] = conditional_games
@@ -993,6 +1049,9 @@ def fit_stage_position(
         "fallback_to_position_pool": fallback,
         "stage_observed_rows": int(stage_observed_rows),
         "stage_shrinkage_weight": float(stage_shrinkage_weight),
+        "starter_model_fallback": bool(starter_model_fallback),
+        "starter_rows": int(len(starter_train)),
+        "elite_ppg_threshold": float(elite_threshold),
         "annual_weights": {f"y{h}": float(annual_weights[h - 1]) for h in HORIZONS},
     }
 
@@ -1063,7 +1122,7 @@ def stage_backtest(snapshots: pd.DataFrame, score_season: int, outcome_max_seaso
 
     Every held-out class is scored using only classes that graduated before it.
     The test row is restricted to the same college stage as the model, so the
-    backtest answers the useful question: did the model know what a player was
+    backtest answers the fantasy starter-caliber question: did the model know what a player was
     after year 1, year 2, year 3, or year 4?
     """
     complete = snapshots[
@@ -1102,6 +1161,11 @@ def stage_backtest(snapshots: pd.DataFrame, score_season: int, outcome_max_seaso
                 useful_threshold = USEFUL_PPG_THRESHOLDS[position]
                 actual_useful = test_stage["future_3yr_ppg"].ge(useful_threshold).astype(int).to_numpy()
                 predicted_useful = predicted["probability_hgb_useful_y3"].astype(float).to_numpy()
+                predicted_direct_useful = predicted["probability_hgb_direct_useful_y3"].astype(float).to_numpy()
+                elite_threshold = float(predicted["elite_ppg_threshold"].iloc[0])
+                actual_elite = test_stage["future_3yr_ppg"].ge(elite_threshold).astype(int).to_numpy()
+                predicted_elite = predicted["probability_hgb_elite_y3"].astype(float).to_numpy()
+                entry_mask = test_stage["nfl_entry_3yr"].astype(bool).to_numpy()
                 ppg_corr = np.nan
                 if len(np.unique(predicted_ppg)) > 1 and len(np.unique(actual_ppg)) > 1:
                     ppg_corr = pd.Series(predicted_ppg).corr(pd.Series(actual_ppg), method="spearman")
@@ -1114,6 +1178,23 @@ def stage_backtest(snapshots: pd.DataFrame, score_season: int, outcome_max_seaso
                 entry_y1_auc = roc_auc_score(actual_entry_y1, predicted_entry_y1) if len(np.unique(actual_entry_y1)) == 2 else np.nan
                 entry_3yr_auc = roc_auc_score(actual_entry_3yr, predicted_entry_3yr) if len(np.unique(actual_entry_3yr)) == 2 else np.nan
                 useful_auc = roc_auc_score(actual_useful, predicted_useful) if len(np.unique(actual_useful)) == 2 else np.nan
+                direct_useful_auc = roc_auc_score(actual_useful, predicted_direct_useful) if len(np.unique(actual_useful)) == 2 else np.nan
+                elite_auc = roc_auc_score(actual_elite, predicted_elite) if len(np.unique(actual_elite)) == 2 else np.nan
+                starter_if_entry_auc = np.nan
+                starter_if_entry_brier = np.nan
+                elite_if_entry_auc = np.nan
+                elite_if_entry_brier = np.nan
+                if entry_mask.sum() >= 5:
+                    actual_starter_if_entry = actual_useful[entry_mask]
+                    predicted_starter_if_entry = predicted["probability_hgb_starter_if_entry_y3"].astype(float).to_numpy()[entry_mask]
+                    actual_elite_if_entry = actual_elite[entry_mask]
+                    predicted_elite_if_entry = predicted["probability_hgb_elite_if_entry_y3"].astype(float).to_numpy()[entry_mask]
+                    if len(np.unique(actual_starter_if_entry)) == 2:
+                        starter_if_entry_auc = roc_auc_score(actual_starter_if_entry, predicted_starter_if_entry)
+                    starter_if_entry_brier = brier_score_loss(actual_starter_if_entry, predicted_starter_if_entry)
+                    if len(np.unique(actual_elite_if_entry)) == 2:
+                        elite_if_entry_auc = roc_auc_score(actual_elite_if_entry, predicted_elite_if_entry)
+                    elite_if_entry_brier = brier_score_loss(actual_elite_if_entry, predicted_elite_if_entry)
                 results.append({
                     "held_out_class": int(held_out),
                     "position": position,
@@ -1131,6 +1212,14 @@ def stage_backtest(snapshots: pd.DataFrame, score_season: int, outcome_max_seaso
                     "entry_3yr_brier": float(brier_score_loss(actual_entry_3yr, predicted_entry_3yr)),
                     "useful_y3_auc": None if pd.isna(useful_auc) else float(useful_auc),
                     "useful_y3_brier": float(brier_score_loss(actual_useful, predicted_useful)),
+                    "direct_useful_y3_auc": None if pd.isna(direct_useful_auc) else float(direct_useful_auc),
+                    "direct_useful_y3_brier": float(brier_score_loss(actual_useful, predicted_direct_useful)),
+                    "elite_y3_auc": None if pd.isna(elite_auc) else float(elite_auc),
+                    "elite_y3_brier": float(brier_score_loss(actual_elite, predicted_elite)),
+                    "starter_if_entry_auc": None if pd.isna(starter_if_entry_auc) else float(starter_if_entry_auc),
+                    "starter_if_entry_brier": None if pd.isna(starter_if_entry_brier) else float(starter_if_entry_brier),
+                    "elite_if_entry_auc": None if pd.isna(elite_if_entry_auc) else float(elite_if_entry_auc),
+                    "elite_if_entry_brier": None if pd.isna(elite_if_entry_brier) else float(elite_if_entry_brier),
                     "draft_actual_rate": float(actual_drafted.mean()),
                     "draft_predicted_rate": float(predicted_drafted.mean()),
                     "entry_y1_actual_rate": float(actual_entry_y1.mean()),
@@ -1139,6 +1228,8 @@ def stage_backtest(snapshots: pd.DataFrame, score_season: int, outcome_max_seaso
                     "entry_3yr_predicted_rate": float(predicted_entry_3yr.mean()),
                     "useful_y3_actual_rate": float(actual_useful.mean()),
                     "useful_y3_predicted_rate": float(predicted_useful.mean()),
+                    "elite_y3_actual_rate": float(actual_elite.mean()),
+                    "elite_y3_predicted_rate": float(predicted_elite.mean()),
                     "training_rows": int(fit_meta.get("training_rows", 0)),
                     "fallback_to_position_pool": bool(fit_meta.get("fallback_to_position_pool", False)),
                 })
@@ -1178,7 +1269,9 @@ def summarize_backtest(results: list[dict[str, object]]) -> dict[str, object]:
             for column in [
                 "spearman_expected_ppg", "mae_expected_ppg", "spearman_expected_ppr", "mae_expected_ppr",
                 "draft_auc", "draft_brier", "entry_y1_auc", "entry_y1_brier", "entry_3yr_auc",
-                "entry_3yr_brier", "useful_y3_auc", "useful_y3_brier",
+                "entry_3yr_brier", "useful_y3_auc", "useful_y3_brier", "direct_useful_y3_auc",
+                "direct_useful_y3_brier", "elite_y3_auc", "elite_y3_brier", "starter_if_entry_auc",
+                "starter_if_entry_brier", "elite_if_entry_auc", "elite_if_entry_brier",
             ]
         },
         "calibration": calibration,
@@ -1278,7 +1371,9 @@ def main() -> None:
             "tier_thresholds": {"Tier 1": 99.0, "Tier 2": 90.0, "Tier 3": 75.0},
             "latest_tier_counts": latest_board["board_tier"].value_counts().to_dict(),
         },
-        "training_rule": "completed three-year outcomes from classes before score season; separate observed-stat-stage fits with position-native sample reliability, QB starter-evidence-gated experience-gap calibration, plus draft, year-one entry, three-year entry, useful-PPG, conditional-PPG, and games components",
+        "training_rule": "completed three-year outcomes from classes before score season; separate observed-stat-stage fits with position-native sample reliability, QB starter-evidence-gated experience-gap calibration, plus draft, year-one entry, three-year entry, fantasy starter-caliber PPG conditional on NFL entry, position-specific elite upper-tail PPG, conditional-PPG, and games components",
+        "starter_outcome_rule": "probability of NFL entry multiplied by probability of reaching the position-specific fantasy starter PPG threshold conditional on NFL entry",
+        "elite_outcome_rule": f"probability of NFL entry multiplied by probability of reaching the {int(ELITE_PPG_PERCENTILE * 100)}th percentile position-specific NFL PPG threshold conditional on NFL entry",
         "feature_columns": FEATURE_COLUMNS,
         "position_metrics": position_metrics,
         "backtest": backtest,
