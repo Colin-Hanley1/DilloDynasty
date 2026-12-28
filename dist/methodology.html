@@ -6,7 +6,7 @@
     <meta name="description" content="How the Dynasty Model rolling snapshot board is built, validated, and interpreted." />
     <title>Dillo Dynasty / Methodology</title>
     <link rel="icon" type="image/png" href="./assets/dillo-armadillo.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261224-brand-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261228-dynasty-rankings-1" />
     <style>
       .methodology { max-width: 1040px; }
       .method-head { padding: 17px 0 16px; border-bottom: 2px solid var(--ink); }
@@ -26,7 +26,9 @@
       <a class="brand-lockup" href="./index.html" aria-label="Dillo Dynasty home"><span class="brand-mark"><img class="brand-art" src="./assets/dillo-armadillo.png" alt="" /></span><span><strong>DILLO DYNASTY</strong><small>ROLLING SNAPSHOT MODEL</small></span></a>
       <nav class="mode-tabs" aria-label="Primary navigation">
         <a class="mode-tab" href="./index.html"><span>01</span> Rookie Board</a>
-        <a class="mode-tab active" href="./methodology.html"><span>02</span> Methodology</a>
+        <a class="mode-tab" href="./index.html" data-mode-link="dynasty"><span>02</span> Dynasty</a>
+        <a class="mode-tab" href="./index.html" data-mode-link="historical"><span>03</span> Historical</a>
+        <a class="mode-tab active" href="./methodology.html"><span>04</span> Methodology</a>
       </nav>
       <div class="rail-state"><span>METHOD</span></div>
     </header>
@@ -47,6 +49,12 @@
         <p>The rolling big board blends sample-adjusted draftability, position-normalized expected value, and a small positional-dominance adjustment for genuine outliers. A high ranking is not a guarantee of NFL success; it is a compact statement about current evidence and modeled translation.</p>
         <h3>WR profiles</h3>
         <p>Wide receivers also receive membership probabilities across historical playstyle profiles. These comparisons add context to the primary rolling model.</p>
+        <h2>Historical rookie boards</h2>
+        <p>The Historical tab evaluates prior classes using the same rolling-snapshot logic, trained only on classes that came before the class being scored. The pre-draft view is the cleanest test of what the model knew before the draft.</p>
+        <p>The capital-adjusted view is a separate post-draft overlay. It adds draft round, pick, and undrafted status, then learns how those signals change the pre-draft three-year PPR projection. It does not alter the current Rookie Board.</p>
+        <h2>Dynasty rankings and weekly trends</h2>
+        <p>The Dynasty tab ranks active NFL players and prospects with the long-horizon model. Player profiles add a descriptive weekly layer that compares a player’s recent four- or eight-week PPR average and role volume with the preceding window. Missed weeks remain visible as zero-production weeks.</p>
+        <p>Weekly trend is not a replacement projection. Use it to identify changing opportunity, recent decline, volatility, or a player whose dynasty value has not yet caught up to a role change.</p>
         <h3>Data and limitations</h3>
         <p>Rates should be read with their volume denominators. Small samples, unusual roles, missing team context, and out-of-distribution traits are shown in the player profile.</p>
         </article>

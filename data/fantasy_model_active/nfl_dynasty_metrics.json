@@ -1,14 +1,14 @@
 {
   "model_version": "nfl_live_dynasty_v5_bayesian_game_posterior",
   "as_of_season": 2026,
-  "as_of_week": 13,
-  "historical_game_rows": 71720,
-  "current_rows": 819,
+  "as_of_week": 16,
+  "historical_game_rows": 72750,
+  "current_rows": 835,
   "current_rows_by_position": {
-    "WR": 323,
-    "RB": 195,
-    "TE": 190,
-    "QB": 111
+    "WR": 324,
+    "RB": 201,
+    "TE": 197,
+    "QB": 113
   },
   "smoothing": {
     "ewma_halflife_games": 8.0,
@@ -20,9 +20,9 @@
       "TE": 5.0
     },
     "likelihood_scales": {
-      "QB": 10.987796954314721,
-      "RB": 7.930048624950178,
-      "WR": 7.755138461538459,
+      "QB": 10.99236373822748,
+      "RB": 7.907383369333317,
+      "WR": 7.741655172413791,
       "TE": 5.334222222222222
     },
     "availability_prior": {
@@ -136,6 +136,6 @@
       "40": 0.3
     }
   },
-  "board": "data/fantasy_model_active/nfl_dynasty_board.csv",
-  "predictions": "data/fantasy_model_active/nfl_dynasty_predictions.parquet"
+  "board": "/Users/colinhanley/DynastyModel/data/fantasy_model_active/nfl_dynasty_board.csv",
+  "predictions": "/Users/colinhanley/DynastyModel/data/fantasy_model_active/nfl_dynasty_predictions.parquet"
 }

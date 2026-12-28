@@ -1,0 +1,13 @@
+{
+  "updated_at": "2026-12-28T02:07:07.427212+00:00",
+  "season": 2026,
+  "source_summary": {
+    "stats_week": 16,
+    "roster_week": 16,
+    "stats_rows": 16466,
+    "roster_rows": 39250
+  },
+  "trend_artifact": "data/fantasy_model_active/nfl_weekly_trends.json",
+  "dynasty_model_rebuilt": true,
+  "public_bundle_rebuilt": true
+}

@@ -31,6 +31,22 @@ bundle and publishes it with the official Pages deployment actions. The
 Manager workspace is intentionally hidden in the static build; it remains a
 browser-local tool in the local app until a real user-data backend is added.
 
+## Weekly NFL refresh
+
+The Dynasty profile week log is built from the cached nflverse weekly stats
+and roster files. Refresh the current season after the latest games are
+published with:
+
+```bash
+python3 scripts/update_nfl_weekly.py --season 2026 --force
+```
+
+That command downloads the current `stats_player_week` and `roster_weekly`
+files atomically, validates the season and latest week, rebuilds
+`data/fantasy_model_active/nfl_weekly_trends.json`, rebuilds the live dynasty
+board, and refreshes `dist/`. Omit `--force` to use the local cache. Use
+`--no-public` when only the local app needs updating.
+
 ## Data-size note
 
 The workflow expects the model inputs and artifacts to be present in the

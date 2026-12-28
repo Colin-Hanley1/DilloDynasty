@@ -17,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_SOURCE = ROOT / "web" / "static"
+HISTORICAL_ROOKIE_PATH = ROOT / "data" / "fantasy_model_rolling" / "historical_rookie_boards.json"
+NFL_WEEKLY_TRENDS_PATH = ROOT / "data" / "fantasy_model_active" / "nfl_weekly_trends.json"
 PUBLIC_PROSPECT_FIELDS = """
 player_id athlete_name school team_id position class_season final_season snapshot_season snapshot_label
 college_year model_stage roster_experience_years experience_gap experience_display_value is_snapshot_model
@@ -33,14 +35,15 @@ primary_board_score_3yr conditional_active_score_3yr predicted_hgb_active_3yr ri
 probability_hgb_drafted draftability_score draftability_sample_confidence draftability_status
 probability_hgb_hurdle_entry_3yr probability_hgb_useful_if_active_y1 probability_hgb_useful_y3 uncertainty_band
 prediction_disagreement_3yr profile_cluster role_archetype profile_ood_flag role_ood_flag shallow_history_flag
-has_nfl_identity recruiting_stars recruiting_composite recruiting_national_rank height_in weight_lbs model_age_at_final
+has_nfl_identity recruiting_stars recruiting_composite recruiting_national_rank height_in weight_lbs date_of_birth
+age_at_snapshot birthday_source model_age_at_final
 age_at_final first_college_age_est age_adjusted_early_fp_rate age_adjusted_final_fp_rate age_adjusted_peak_fp_rate
 age_adjusted_last_two_fp_rate stage_observed_rows confidence_factor stage_model_fallback team_fpi_missing
 pass_attempts pass_play_count rush_attempts rush_play_count targets target_play_count receptions
 """.split()
 sys.path.insert(0, str(ROOT))
 
-from web.app import ModelStore, _safe_value  # noqa: E402
+from web.app import ModelStore, _read_json, _safe_value  # noqa: E402
 
 
 def write_json(path: Path, payload: object) -> None:
@@ -110,6 +113,10 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
     score_season = int(store.rolling_model.get("metrics", {}).get("score_season", 2026))
     data_root = output / "data"
     data_root.mkdir(parents=True, exist_ok=True)
+    if HISTORICAL_ROOKIE_PATH.exists():
+        shutil.copyfile(HISTORICAL_ROOKIE_PATH, data_root / "historical-rookie-boards.json")
+    if NFL_WEEKLY_TRENDS_PATH.exists():
+        shutil.copyfile(NFL_WEEKLY_TRENDS_PATH, data_root / "dynasty-trends.json")
 
     summary = store.summary()
     summary["model_seasons"] = [score_season]
@@ -169,6 +176,9 @@ def build(output: Path, profile_limit: int) -> dict[str, object]:
         "public_profile_count": public_profiles,
         "legacy_profile_count": legacy_profiles,
         "dynasty_count": dynasty.get("total", 0),
+        "historical_rookie_classes": len(_read_json(HISTORICAL_ROOKIE_PATH).get("classes", [])) if HISTORICAL_ROOKIE_PATH.exists() else 0,
+        "dynasty_trend_season": _read_json(NFL_WEEKLY_TRENDS_PATH).get("season") if NFL_WEEKLY_TRENDS_PATH.exists() else None,
+        "dynasty_trend_week": _read_json(NFL_WEEKLY_TRENDS_PATH).get("as_of_week") if NFL_WEEKLY_TRENDS_PATH.exists() else None,
         "notes": "Derived public exports only; raw parquet and local league state are not deployed.",
     }
     write_json(data_root / "manifest.json", manifest)

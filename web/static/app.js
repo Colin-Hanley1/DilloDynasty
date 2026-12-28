@@ -45,14 +45,24 @@ const state = {
   prospectVolumeField: "",
   prospectVolumeMin: "",
   prospectSearch: "",
-  dynastySeason: "2025",
+  historicalSeason: "2025",
+  historicalModel: "pre_draft",
+  historicalPosition: "ALL",
+  historicalStatus: "ALL",
+  historicalSort: "rank",
+  historicalSortDirection: "asc",
+  historicalSearch: "",
+  dynastySeason: "2026",
   dynastyProspectSeason: "2026",
   dynastyIncludeProspects: true,
   dynastyPostDraft: false,
   dynastyMarketSources: [],
   marketSourceStatus: [],
   dynastyPosition: "ALL",
+  dynastyTrendWindow: "4",
   dynastySort: "value",
+  dynastyMetric: "",
+  dynastyMetricMin: "",
   dynastySearch: "",
   managerTeamName: "My dynasty team",
   managerRoster: [],
@@ -115,10 +125,35 @@ function playerHeadshot(player, className = "player-headshot") {
   const name = player?.headshot_alt || player?.athlete_name || "Player";
   const url = String(player?.headshot_url || "").trim();
   const fallback = playerInitials(name);
+  const deferred = className === "player-headshot";
   const image = url
-    ? `<img src="${html(url)}" alt="" loading="lazy" decoding="async" onerror="this.remove();this.parentElement.classList.add('headshot-missing')">`
+    ? `<img ${deferred ? `data-headshot-src="${html(url)}"` : `src="${html(url)}"`} alt="" loading="${deferred ? "lazy" : "eager"}" decoding="async" ${deferred ? "fetchpriority=\"low\"" : ""} onerror="this.remove();this.parentElement.classList.add('headshot-missing')">`
     : "";
   return `<span class="${className}${url ? " has-image" : " headshot-missing"}" role="img" aria-label="${html(name)} headshot"><span class="headshot-initials">${fallback}</span>${image}</span>`;
+}
+
+let headshotObserver = null;
+function initLazyHeadshots(root = document) {
+  const images = [...root.querySelectorAll("img[data-headshot-src]")];
+  if (!images.length) return;
+  const load = (image) => {
+    const source = image.dataset.headshotSrc;
+    if (!source) return;
+    image.src = source;
+    image.removeAttribute("data-headshot-src");
+  };
+  if (!("IntersectionObserver" in window)) {
+    images.forEach(load);
+    return;
+  }
+  headshotObserver ||= new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      load(entry.target);
+      headshotObserver.unobserve(entry.target);
+    });
+  }, { rootMargin: "320px 0px" });
+  images.forEach((image) => headshotObserver.observe(image));
 }
 const siteConfig = window.DYNASTY_CONFIG || {};
 const staticSite = Boolean(siteConfig.staticMode);
@@ -286,22 +321,145 @@ function staticProspectPayload(base, url) {
   };
 }
 
+function staticHistoricalPayload(base, url) {
+  const params = url.searchParams;
+  const classMetadata = Array.isArray(base.classes) ? base.classes : [];
+  const classes = classMetadata.map((item) => Number(item?.class_season ?? item)).filter((value) => Number.isFinite(value));
+  const classSeason = Number(params.get("class_season") || Math.max(...(classes, 2025)));
+  const meta = classMetadata.find((item) => Number(item?.class_season ?? item) === classSeason) || {};
+  const position = (params.get("position") || "ALL").toUpperCase();
+  const status = (params.get("status") || "ALL").toUpperCase();
+  const search = (params.get("q") || "").trim().toLowerCase();
+  const sort = params.get("sort") || "rank";
+  const direction = params.get("direction") || "asc";
+  const model = params.get("model") || "pre_draft";
+  const capitalAdjusted = ["capital", "capital_adjusted", "post_draft"].includes(model);
+  let rows = (base.rows || []).filter((row) => Number(row.class_season) === classSeason);
+  if (position !== "ALL") rows = rows.filter((row) => String(row.position || "").toUpperCase() === position);
+  if (status === "DRAFTED") rows = rows.filter((row) => truthy(row.drafted));
+  if (status === "UDFA") rows = rows.filter((row) => !truthy(row.drafted));
+  if (status === "NFL_ENTRY") rows = rows.filter((row) => !truthy(row.drafted) && (truthy(row.nfl_entry_y1) || truthy(row.nfl_entry_3yr)));
+  if (status === "MODEL_UDFA") rows = rows.filter((row) => row.historical_inclusion === "UDFA model watch");
+  if (search) rows = rows.filter((row) => `${row.athlete_name || ""} ${row.school || ""}`.toLowerCase().includes(search));
+  const columns = {
+    rank: capitalAdjusted ? "capital_board_rank" : "board_rank",
+    grade: capitalAdjusted ? "capital_adjusted_grade" : "historical_grade",
+    score: capitalAdjusted ? "capital_adjusted_score" : "primary_board_score_3yr",
+    entry: capitalAdjusted ? "capital_adjusted_entry_3yr" : "probability_hgb_hurdle_entry_3yr", rookie: "nfl_ppg_y1", three_year: "future_3yr_ppg",
+    position: "position", name: "athlete_name", draft: "draft_pick",
+  };
+  const column = columns[sort] || "board_rank";
+  const ascending = direction !== "desc";
+  rows.sort((a, b) => {
+    if (column === "position" || column === "athlete_name") return String(a[column] || "").localeCompare(String(b[column] || "")) * (ascending ? 1 : -1);
+    return staticCompare(a[column], b[column], ascending);
+  });
+  return {
+    ...base,
+    classes,
+    class_season: classSeason,
+    total: rows.length,
+    rows: rows.slice(0, 1000),
+    filters: { position, status, sort, direction, q: search, model },
+    meta,
+    model_mode: capitalAdjusted ? "capital_adjusted" : "pre_draft",
+    capital_model_rows: rows.filter((row) => truthy(row.capital_model_available)).length,
+  };
+}
+
 function staticDynastyPayload(base, url) {
   const params = url.searchParams;
   const includeProspects = params.get("include_prospects") !== "false";
   const position = (params.get("position") || "ALL").toUpperCase();
   const search = (params.get("q") || "").trim().toLowerCase();
   const sort = params.get("sort") || "value";
-  let rows = (base.rows || []).filter((row) => includeProspects || row.asset_type !== "prospect");
+  const trendWindow = Number(params.get("trend_window")) === 8 ? 8 : 4;
+  const suffix = String(trendWindow);
+  const weeklyTrendLabel = (change, baseline) => {
+    const delta = numeric(change);
+    const prior = Math.abs(numeric(baseline) || 0);
+    if (delta === null) return "No prior window";
+    const threshold = Math.max(1.5, prior * 0.12);
+    return delta >= threshold ? "Rising" : delta <= -threshold ? "Falling" : "Stable";
+  };
+  const weeklyEvaluation = (production, role) => production === "Rising" && role === "Rising" ? "Production + role up" : production === "Falling" && role === "Falling" ? "Production + role down" : production === "Rising" ? "Production up" : role === "Rising" ? "Role up" : production === "Falling" ? "Production down" : role === "Falling" ? "Role down" : "Stable profile";
+  const remapTrend = (row) => ({
+    ...row,
+    trend_window: trendWindow,
+    trend_ppr_avg: row[`last${suffix}_ppr_avg`],
+    trend_prior_ppr_avg: row[`prior${suffix}_ppr_avg`],
+    trend_ppr_delta: row[`last${suffix}_ppr_delta`],
+    trend_role_avg: row[`last${suffix}_role_avg`],
+    trend_prior_role_avg: row[`prior${suffix}_role_avg`],
+    trend_role_delta: row[`last${suffix}_role_delta`],
+    trend_production_label: weeklyTrendLabel(row[`last${suffix}_ppr_delta`], row[`prior${suffix}_ppr_avg`]),
+    trend_role_label: weeklyTrendLabel(row[`last${suffix}_role_delta`], row[`prior${suffix}_role_avg`]),
+    trend_evaluation: weeklyEvaluation(weeklyTrendLabel(row[`last${suffix}_ppr_delta`], row[`prior${suffix}_ppr_avg`]), weeklyTrendLabel(row[`last${suffix}_role_delta`], row[`prior${suffix}_role_avg`])),
+    trend_score: (Number(row[`last${suffix}_ppr_delta`]) || 0) + 0.75 * (Number(row[`last${suffix}_role_delta`]) || 0),
+  });
+  let rows = (base.rows || []).filter((row) => includeProspects || row.asset_type !== "prospect").map(remapTrend);
   if (position !== "ALL") rows = rows.filter((row) => String(row.position || "").toUpperCase() === position);
   if (search) rows = rows.filter((row) => `${row.athlete_name || ""} ${row.team_name || row.school || ""}`.toLowerCase().includes(search));
-  const sortColumns = { y1: "predicted_y1", ceiling: "prospect_ceiling", market_average: "market_average_rank", position: "position", name: "athlete_name" };
+  const sortColumns = { y1: "predicted_y1", recent: "trend_ppr_avg", role: "trend_role_delta", consistency: "trend_weekly_sd", trend: "trend_score", value: "dynasty_value_points", ceiling: "prospect_ceiling", market_average: "market_average_rank", position: "position", name: "athlete_name" };
   if (sort.startsWith("market_")) {
     const marketColumn = sort === "market_average" ? "market_average_rank" : `${sort}_rank`;
     rows.sort((a, b) => staticCompare(a[marketColumn], b[marketColumn], true));
   } else if (sort === "position" || sort === "name") rows.sort((a, b) => String(a[sortColumns[sort]] || "").localeCompare(String(b[sortColumns[sort]] || "")));
+  else if (sort === "consistency") rows.sort((a, b) => staticCompare(a[sortColumns[sort]], b[sortColumns[sort]], true));
   else rows.sort((a, b) => staticCompare(a[sortColumns[sort] || "dynasty_value_points"], b[sortColumns[sort] || "dynasty_value_points"], false));
-  return { ...base, total: rows.length, rows: rows.slice(0, 1000) };
+  const summary = { ...(base.summary || {}), trend_window: trendWindow };
+  const viewStats = {
+    ...(base.view_stats || {}),
+    tracked_players: rows.filter((row) => truthy(row.weekly_trend_available)).length,
+    rising_players: rows.filter((row) => row.trend_production_label === "Rising").length,
+    falling_players: rows.filter((row) => row.trend_production_label === "Falling").length,
+    avg_recent_ppr: averageNumeric(rows.map((row) => row.trend_ppr_avg)),
+  };
+  return { ...base, summary, view_stats: viewStats, total: rows.length, rows: rows.slice(0, 1000) };
+}
+
+function averageNumeric(values) {
+  const numbers = values.map(Number).filter(Number.isFinite);
+  return numbers.length ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : null;
+}
+
+async function staticDynastyPlayer(path, url) {
+  const assetId = decodeURIComponent(path.split("/").filter(Boolean).pop() || "");
+  const season = url.searchParams.get("season") || "2026";
+  const prospectSeason = url.searchParams.get("prospect_season") || "2026";
+  const trendWindow = Number(url.searchParams.get("trend_window")) === 8 ? 8 : 4;
+  const base = await staticJSON(`dynasty/${season}-${prospectSeason}.json`);
+  const found = (base.rows || []).find((candidate) => String(candidate.asset_id) === assetId);
+  if (!found) throw new Error("Dynasty player not found.");
+  const suffix = String(trendWindow);
+  const label = (change, baseline) => {
+    const delta = numeric(change);
+    const prior = Math.abs(numeric(baseline) || 0);
+    if (delta === null) return "No prior window";
+    const threshold = Math.max(1.5, prior * 0.12);
+    return delta >= threshold ? "Rising" : delta <= -threshold ? "Falling" : "Stable";
+  };
+  const productionLabel = label(found[`last${suffix}_ppr_delta`], found[`prior${suffix}_ppr_avg`]);
+  const roleLabel = label(found[`last${suffix}_role_delta`], found[`prior${suffix}_role_avg`]);
+  const row = {
+    ...found,
+    trend_window: trendWindow,
+    trend_ppr_avg: found[`last${suffix}_ppr_avg`],
+    trend_prior_ppr_avg: found[`prior${suffix}_ppr_avg`],
+    trend_ppr_delta: found[`last${suffix}_ppr_delta`],
+    trend_role_avg: found[`last${suffix}_role_avg`],
+    trend_prior_role_avg: found[`prior${suffix}_role_avg`],
+    trend_role_delta: found[`last${suffix}_role_delta`],
+    trend_production_label: productionLabel,
+    trend_role_label: roleLabel,
+    trend_evaluation: productionLabel === "Rising" && roleLabel === "Rising" ? "Production + role up" : productionLabel === "Falling" && roleLabel === "Falling" ? "Production + role down" : productionLabel === "Rising" ? "Production up" : roleLabel === "Rising" ? "Role up" : productionLabel === "Falling" ? "Production down" : roleLabel === "Falling" ? "Role down" : "Stable profile",
+  };
+  let weekly = { player_id: assetId.replace(/^nfl:/, ""), season: base.summary?.trend_season, latest_week: base.summary?.trend_latest_week, weeks: [] };
+  if (row.asset_type === "nfl_player") {
+    const trends = await staticJSON("dynasty-trends.json");
+    weekly = (trends.rows || []).find((candidate) => String(candidate.player_id) === assetId.replace(/^nfl:/, "")) || weekly;
+  }
+  return { asset_type: row.asset_type, player: row, model: row, weekly_trends: weekly };
 }
 
 function staticPlayersPayload(base, url) {
@@ -357,6 +515,7 @@ async function staticRequest(path, options = {}) {
   if (url.pathname === "/api/summary") return staticJSON("summary.json");
   if (url.pathname === "/api/market-sources") return staticJSON("market-sources.json");
   if (url.pathname === "/api/league-state") return { exists: false, state: null, local_only: true };
+  if (url.pathname === "/api/historical-rookies") return staticHistoricalPayload(await staticJSON("historical-rookie-boards.json"), url);
   if (url.pathname === "/api/prospects") {
     const season = url.searchParams.get("season") || "2026";
     const stage = url.searchParams.get("snapshot_stage") || "latest";
@@ -369,6 +528,7 @@ async function staticRequest(path, options = {}) {
     const prospectSeason = url.searchParams.get("prospect_season") || "2026";
     return staticDynastyPayload(await staticJSON(`dynasty/${season}-${prospectSeason}.json`), url);
   }
+  if (url.pathname.startsWith("/api/dynasty-player/")) return staticDynastyPlayer(url.pathname, url);
   if (url.pathname === "/api/players") return staticPlayersPayload(await staticJSON("players.json"), url);
   throw new Error("This public build does not expose that workspace endpoint.");
 }
@@ -387,6 +547,22 @@ function showToast(message) {
   toast.classList.add("show");
   window.clearTimeout(showToast.timeout);
   showToast.timeout = window.setTimeout(() => toast.classList.remove("show"), 2600);
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const input = document.createElement("textarea");
+  input.value = text;
+  input.setAttribute("readonly", "");
+  input.style.position = "fixed";
+  input.style.opacity = "0";
+  document.body.appendChild(input);
+  input.select();
+  document.execCommand("copy");
+  input.remove();
 }
 
 function setSelectValue(id, value) {
@@ -426,11 +602,13 @@ function setMode(mode) {
     button.setAttribute("aria-selected", button.dataset.mode === mode ? "true" : "false");
   });
   $("#prospect-view").classList.toggle("hidden", mode !== "prospects");
+  $("#historical-view").classList.toggle("hidden", mode !== "historical");
   $("#dynasty-view").classList.toggle("hidden", mode !== "dynasty");
   $("#manager-view").classList.toggle("hidden", mode !== "manager");
   $("#archive-view").classList.toggle("hidden", mode !== "archive");
-  $("#topbar-context").textContent = mode === "prospects" ? "ROOKIE BOARD" : mode === "dynasty" ? "DYNASTY RANKINGS" : mode === "manager" ? "TEAM MANAGER" : "PLAYER ARCHIVE";
+  $("#topbar-context").textContent = mode === "prospects" ? "ROOKIE BOARD" : mode === "historical" ? "HISTORICAL ROOKIE BOARDS" : mode === "dynasty" ? "DYNASTY RANKINGS" : mode === "manager" ? "TEAM MANAGER" : "PLAYER ARCHIVE";
   if (mode === "prospects") loadProspects();
+  else if (mode === "historical") loadHistorical();
   else if (mode === "dynasty") loadDynasty();
   else if (mode === "manager") loadManager();
   else loadHistory();
@@ -528,6 +706,12 @@ function prospectProductionLine(player) {
   return `${compact(player.receiving_yards)} rec yds · ${number(player.receiving_touchdowns)} TD`;
 }
 
+function prospectAge(player) {
+  const age = numeric(player.age_at_snapshot);
+  if (age === null) return "age n/a";
+  return `${number(age, 1)}${player.date_of_birth ? "" : " est."}`;
+}
+
 function shareTrend(value) {
   const change = numeric(value);
   if (change === null || Math.abs(change) < 0.0005) return "flat share";
@@ -559,7 +743,7 @@ function prospectTableRow(player) {
     : `${number(player.predicted_snapshot_expected_ppg_3yr, 1)} expected fantasy points / game · ${grade(player.fantasy_grade_ceiling)} upside`;
   return `<tr class="prospect-row" data-prospect-id="${html(player.player_id)}" data-prospect-season="${html(player.class_season || state.prospectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>${player.board_rank ? `#${number(player.board_rank)}` : "—"}</strong><small>${player.active_rank ? `A${number(player.active_rank)}` : "not ranked"}</small></td>
-    <td class="player-cell" data-label="Prospect"><div class="player-cell-inner">${playerHeadshot(player)}<div class="player-cell-copy"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><small>${html(player.profile_cluster || "no profile cluster")} · ${html(experience)} ${rowFlagMarkup(player)}</small></div></div></td>
+    <td class="player-cell" data-label="Prospect"><div class="player-cell-inner">${playerHeadshot(player)}<div class="player-cell-copy"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><span class="player-age-line">age ${html(prospectAge(player))} · ${html(experience)}</span><small>${html(player.profile_cluster || "no profile cluster")} ${rowFlagMarkup(player)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(player.position)}</b></td>
     <td class="snapshot-cell" data-label="Snapshot"><strong>${stage}</strong><small>${html(player.snapshot_label || "current snapshot")}</small></td>
     <td class="production-cell" data-label="Production"><strong>${number(player.current_fp_per_game, 1)} FP/G</strong><small>${prospectProductionLine(player)}</small><small>${number(player.career_fp_per_game, 1)} career · ${number(player.current_games)} games</small></td>
@@ -590,6 +774,7 @@ function renderProspectTable(rows) {
     return `<th aria-sort="${ariaSort}" title="${html(title)}"><button class="table-sort-button prospect-sort-button${active ? " is-active" : ""}" type="button" data-prospect-sort="${html(sort)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${arrow}</i></button></th>`;
   };
   $("#prospect-grid").innerHTML = `<table class="prospect-table rolling-table"><thead><tr>${header("RANK", "grade", "BOARD RANK", "Sort by board rank")}${header("PROSPECT", "name", "PLAYER NAME", "Sort alphabetically by player name")}${header("POS", "position", "POSITION", "Sort by position")}${header("SNAPSHOT", "snapshot", "MODEL STAGE", "Sort by snapshot stage")}${header("PRODUCTION", "fp_per_game", "FP / GAME", "Sort by current college fantasy points per game")}${header("YARD SHARE / USAGE", "share", "TEAM YARDS %", "Sort by position-adjusted share of team passing, rushing, or receiving yards")}${header("ADVANCED", "epa_play", "EPA / PLAY", "Sort by position-adjusted EPA/play; explosive rate is shown in the cell")}${header("TEAM CONTEXT", "team_fpi", "TEAM FPI", "Sort by team FPI")}${header(gradeHeader, "model_grade", gradeSubheader, snapshotBoard ? "Sort by the score that drives the rolling board rank" : "Sort by model grade")}${header("3YR ENTRY / USEFUL", "entry", "ENTRY PROBABILITY", "Sort by three-year entry probability")}${header("TIER", "tier", "BOARD TIER", "Sort by board tier")}</tr></thead><tbody>${rows.map(prospectTableRow).join("")}</tbody></table>`;
+  initLazyHeadshots($("#prospect-grid"));
 }
 
 function prospectQueryNote(payload) {
@@ -611,6 +796,7 @@ async function loadProspects() {
   try {
     const payload = await request(`/api/prospects?${query}`);
     if (requestId !== state.activeRequest) return;
+    $("#board-view-name").textContent = "Rookie board";
     $("#board-season-label").textContent = payload.season;
     $("#board-model-label").textContent = payload.pipeline === "rolling" ? "Rolling snapshot" : modelLabel(payload.summary?.primary_board_model);
     const effectiveMode = payload.model_mode_effective || "pre_draft";
@@ -635,6 +821,82 @@ async function loadProspects() {
   }
 }
 
+function historicalStatusLabel(player) {
+  if (truthy(player.drafted)) {
+    const draft = numeric(player.draft_round) ? `R${number(player.draft_round)} · P${number(player.draft_pick)}` : "drafted";
+    return `DRAFTED · ${draft}`;
+  }
+  return player.historical_inclusion === "Notable UDFA · NFL entrant" ? "UDFA · NFL entrant" : "UDFA · model watch";
+}
+
+function historicalOutcomeLine(player) {
+  const entry = truthy(player.nfl_entry_y1) || truthy(player.nfl_entry_3yr);
+  if (!entry) return "No NFL entry recorded";
+  return `Y1 ${number(player.nfl_ppg_y1, 1)} PPG · 3YR ${number(player.future_3yr_ppg, 1)} PPG`;
+}
+
+function historicalTableRow(player, model = "pre_draft") {
+  const statusClass = truthy(player.drafted) ? "drafted" : "udfa";
+  const capitalAdjusted = model === "capital_adjusted";
+  const rank = capitalAdjusted ? player.capital_board_rank : player.board_rank;
+  const modelGrade = capitalAdjusted ? player.capital_adjusted_grade : player.historical_grade;
+  const modelScore = capitalAdjusted ? player.capital_adjusted_score : player.primary_board_score_3yr;
+  const modelEntry = capitalAdjusted ? player.capital_adjusted_entry_3yr : player.probability_hgb_hurdle_entry_3yr;
+  const draft = truthy(player.drafted) && numeric(player.draft_round)
+    ? `R${number(player.draft_round)} · P${number(player.draft_pick)}`
+    : "UDFA";
+  return `<tr class="historical-rookie-row">
+    <td class="rank-cell" data-label="Rank"><strong>#${number(rank)}</strong><small>${html(player.position)} · ${capitalAdjusted ? "capital" : "pre-draft"}</small></td>
+    <td class="player-cell" data-label="Player"><div class="player-cell-inner">${playerHeadshot(player)}<div class="player-cell-copy"><strong>${html(player.athlete_name)}</strong><span>${html(player.school || "Unknown school")}</span><small>${calendarYear(player.class_season)} class · ${collegeStageLabel(player.model_stage)}</small></div></div></td>
+    <td class="position-cell" data-label="Position"><b>${html(player.position)}</b></td>
+    <td class="historical-status-cell ${statusClass}" data-label="Status"><strong>${html(historicalStatusLabel(player))}</strong><small>${html(player.historical_inclusion || "Historical cohort")}</small></td>
+    <td class="score-cell" data-label="Grade"><strong>${grade(modelGrade)}</strong><small>${number(modelScore, 1)} ${capitalAdjusted ? "capital-adjusted" : "pre-draft"} 3YR score</small></td>
+    <td class="draft-cell" data-label="Draft"><strong>${html(draft)}</strong><small>${html(player.draft_year ? `class ${calendarYear(player.draft_year)}` : "undrafted")}</small></td>
+    <td class="production-cell" data-label="College signal"><strong>${number(player.current_fp_per_game, 1)} FP/G</strong><small>${percent(player.current_team_opportunity_share)} team usage · ${number(player.current_position_epa_per_play, 2)} EPA/play</small></td>
+    <td class="prob-cell" data-label="Entry"><strong>${percent(modelEntry)}</strong><small>${capitalAdjusted ? "capital-adjusted" : "pre-draft"} 3YR entry</small></td>
+    <td class="historical-outcome-cell" data-label="Outcome"><strong>${html(historicalOutcomeLine(player))}</strong><small>${number(player.nfl_games_y1)} rookie games · ${number(player.future_3yr_games)} 3YR games</small></td>
+  </tr>`;
+}
+
+function renderHistoricalTable(rows, model = "pre_draft") {
+  $("#historical-grid").innerHTML = rows.length
+    ? `<table class="prospect-table historical-rookie-table"><thead><tr><th>RANK</th><th>PLAYER</th><th>POS</th><th>STATUS</th><th>GRADE</th><th>DRAFT</th><th>COLLEGE SIGNAL</th><th>3YR ENTRY</th><th>NFL OUTCOME</th></tr></thead><tbody>${rows.map((row) => historicalTableRow(row, model)).join("")}</tbody></table>`
+    : "";
+  initLazyHeadshots($("#historical-grid"));
+}
+
+async function loadHistorical() {
+  const query = new URLSearchParams({
+    class_season: state.historicalSeason,
+    position: state.historicalPosition,
+    status: state.historicalStatus,
+    model: state.historicalModel,
+    sort: state.historicalSort,
+    direction: state.historicalSortDirection,
+    q: state.historicalSearch,
+  });
+  try {
+    const payload = await request(`/api/historical-rookies?${query}`);
+    const seasonSelect = $("#historical-season");
+    if (payload.classes?.length && seasonSelect) {
+      const nextSeason = String(payload.class_season || state.historicalSeason);
+      seasonSelect.innerHTML = payload.classes.slice().sort((a, b) => b - a).map((season) => `<option value="${season}">${season}</option>`).join("");
+      setSelectValue("historical-season", nextSeason);
+      state.historicalSeason = nextSeason;
+    }
+    $("#historical-count").textContent = number(payload.total);
+    const modelLabel = payload.model_mode === "capital_adjusted"
+      ? (payload.capital_model_rows ? `capital-adjusted model · ${number(payload.capital_model_rows)} rows with learned overlay` : "capital-adjusted view · pre-draft fallback")
+      : "pre-draft model";
+    $("#historical-meta").textContent = `${payload.meta?.drafted_count || 0} drafted · ${payload.meta?.notable_udfa_count || 0} undrafted entries · ${modelLabel}`;
+    renderHistoricalTable(payload.rows || [], payload.model_mode || state.historicalModel);
+    $("#historical-empty").classList.toggle("hidden", Boolean(payload.rows?.length));
+  } catch (error) {
+    $("#historical-grid").innerHTML = `<div class="error-state"><strong>Historical board unavailable.</strong><span>${html(error.message)}</span></div>`;
+    showToast(error.message);
+  }
+}
+
 function marketSourceLabels(sources) {
   const labels = {
     dynastyprocess: "DynastyProcess",
@@ -652,6 +914,11 @@ function marketSourceLabel(source) {
 function signedDelta(value) {
   const parsed = numeric(value);
   return parsed === null ? "—" : `${parsed >= 0 ? "+" : ""}${number(parsed, 0)}`;
+}
+
+function signedValue(value, digits = 1) {
+  const parsed = numeric(value);
+  return parsed === null ? "—" : `${parsed >= 0 ? "+" : ""}${number(parsed, digits)}`;
 }
 
 function marketRankCell(asset, source = null) {
@@ -695,6 +962,7 @@ function syncMarketSourceControls(statuses = state.marketSourceStatus) {
 }
 
 function renderMarketSourceNote(payload = {}) {
+  if (!$("#market-source-note")) return;
   const market = payload.market || {};
   const requested = market.requested_sources || state.dynastyMarketSources;
   const statuses = market.source_status || state.marketSourceStatus || [];
@@ -713,56 +981,53 @@ function renderMarketSourceNote(payload = {}) {
 }
 
 function renderDynastyMetrics(payload) {
-  const stats = payload.view_stats || {};
   const summary = payload.summary || {};
-  const market = payload.market || {};
-  const metrics = [
-    ["ASSETS IN VIEW", payload.total, "shared ranking population", ""],
-    ["NFL PLAYERS", stats.nfl_players, "active roster / game rows", "active-metric"],
-    ["PROSPECTS", stats.prospects, "current class included", "ceiling-metric"],
-    ["AVG VALUE", score(stats.avg_value), "weighted future full PPR", "risk-metric"],
-    ["AVG Y1", score(stats.avg_y1), "near-term full PPR", ""],
-    ["ELITE ASSETS", stats.elite_assets, "90th percentile value", ""],
-  ];
-  if (market.requested_sources?.length) {
-    metrics.push(
-      ["MARKET MATCH", percent(market.coverage), `${market.matched_assets || 0} matched assets`, "active-metric"],
-      ["MEDIAN GAP", market.mean_gap === null || market.mean_gap === undefined ? "—" : `${market.mean_gap >= 0 ? "+" : ""}${number(market.mean_gap * 100, 0)}%`, "market percentile − model", market.mean_gap >= 0 ? "risk-metric" : "ceiling-metric"],
-    );
-  }
-  $("#dynasty-metrics").innerHTML = metrics.map(([label, value, note, tone]) => `<div class="metric-card ${tone}"><span class="metric-label">${label}</span><strong>${value ?? "—"}</strong><small>${note}</small></div>`).join("");
   renderMarketSourceNote(payload);
   return summary;
 }
 
+function trendTone(value) {
+  const label = String(value || "").toLowerCase();
+  return label.includes("up") || label.includes("rising") ? "trend-up" : label.includes("down") || label.includes("falling") ? "trend-down" : "trend-flat";
+}
+
 function dynastyTableRow(asset, marketSources = []) {
   const prospect = asset.asset_type === "prospect";
-  const typeLabel = prospect ? "PROSPECT" : "NFL PLAYER";
-  const typeClass = prospect ? "prospect" : "nfl";
+  const status = prospect ? (asset.status === "capital_available" ? `R${number(asset.draft_round)} · P${number(asset.draft_pick)}` : "pre-draft") : (asset.status || "active");
   const detailId = asset.profile_id || asset.player_id;
-  const status = prospect && asset.status === "capital_available" ? `R${number(asset.draft_round)} · P${number(asset.draft_pick)}` : prospect ? "pre-draft" : (asset.status || "active");
   const gradeContext = prospect
     ? `rookie ${grade(asset.rookie_conditional_grade)} · ${percent(asset.rookie_entry_probability)} entry`
     : `pos ${number(asset.position_grade, 1)}`;
-  const liveSignal = prospect
-    ? `${html(asset.uncertainty_band || "Unknown")} uncertainty`
-    : `${number(asset.smoothed_age_adjusted_ppr_per_game, 1)} PPG smoothed · age ${number(asset.current_age, 1)}`;
-  const liveContext = prospect
-    ? `ceil ${grade(asset.ceiling_grade)}`
-    : `Y1 ${number(asset.predicted_y1_ppg_low, 1)}–${number(asset.predicted_y1_ppg_high, 1)} PPG · ${percent(asset.availability_rate)} avail · ${html(asset.uncertainty_band || "Unknown")}`;
+  const currentPpr = asset.current_fantasy_points_per_game ?? asset.trend_season_ppg;
+  const currentTotal = asset.current_fantasy_points ?? asset.trend_season_ppr;
+  const recentPpr = asset.trend_ppr_avg ?? asset.last4_ppr_avg;
+  const recentDelta = asset.trend_ppr_delta ?? asset.last4_ppr_delta;
+  const roleAverage = asset.trend_role_avg ?? asset.last4_role_avg;
+  const roleDelta = asset.trend_role_delta ?? asset.last4_role_delta;
+  const trendWindow = number(asset.trend_window || 4);
   const marketCells = marketSources.length
     ? `${marketRankCell(asset)}${marketSources.map((source) => marketRankCell(asset, source)).join("")}`
     : "";
-  return `<tr class="prospect-row dynasty-row" data-dynasty-id="${html(asset.asset_id)}" data-dynasty-type="${html(asset.asset_type)}" data-profile-id="${html(detailId)}" data-dynasty-season="${html(asset.class_season || state.dynastyProspectSeason)}" tabindex="0">
+  return `<tr class="prospect-row dynasty-row" data-dynasty-id="${html(asset.asset_id)}" data-dynasty-type="${html(asset.asset_type)}" data-profile-id="${html(detailId || "")}" data-dynasty-season="${html(asset.class_season || state.dynastyProspectSeason)}" tabindex="0">
     <td class="rank-cell" data-label="Rank"><strong>#${number(asset.dynasty_rank)}</strong><small>${html(asset.position)} ${number(asset.position_rank)}</small></td>
-    <td class="player-cell" data-label="Asset / team"><div class="player-cell-inner">${playerHeadshot(asset)}<div class="player-cell-copy"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${calendarYear(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></div></div></td>
+    <td class="player-cell" data-label="Player / team"><div class="player-cell-inner">${playerHeadshot(asset)}<div class="player-cell-copy"><strong>${html(asset.athlete_name)}</strong><span>${html(asset.team || "Unknown team")} · ${prospect ? `${calendarYear(asset.class_season)} class` : `${number(asset.experience_years)} NFL years`}</span><small>${html(status)}</small></div></div></td>
     <td class="position-cell" data-label="Position"><b>${html(asset.position)}</b></td>
-    <td class="asset-type-cell" data-label="Type"><span class="asset-type-tag ${typeClass}">${typeLabel}</span><small>${html(asset.dynasty_tier || "—")}</small></td>
+    <td class="score-cell dynasty-advanced-cell" data-label="Age"><strong>${number(asset.current_age, 1)}</strong><small>${html(asset.age_curve_phase || "—")}</small></td>
+    <td class="score-cell dynasty-advanced-cell" data-label="Availability"><strong>${percent(asset.availability_rate)}</strong><small>${number(asset.posterior_effective_games, 0)} effective games</small></td>
+    <td class="score-cell dynasty-advanced-cell" data-label="PPR / game"><strong>${number(currentPpr, 1)} PPR/G</strong><small>${number(currentTotal, 1)} season points</small></td>
+    <td class="score-cell dynasty-advanced-cell" data-label="Recent PPR"><strong>${number(recentPpr, 1)} PPR/G</strong><small>${signedValue(recentDelta, 1)} vs prior ${trendWindow}W</small></td>
+    <td class="score-cell dynasty-advanced-cell" data-label="Role / week"><strong>${number(roleAverage, 1)} / W</strong><small>${signedValue(roleDelta, 1)} vs prior ${trendWindow}W</small></td>
     <td class="score-cell active-score" data-label="Dynasty grade"><strong>${grade(asset.dynasty_grade)}</strong><small>${gradeContext}</small></td>
     <td class="score-cell risk-score" data-label="Value points"><strong>${score(asset.dynasty_value_points)}</strong><small>Y1 ${score(asset.predicted_y1)}</small></td>
-    <td class="score-cell" data-label="Y2 / Y3"><strong>${score(asset.predicted_y2)}</strong><small>Y3 ${score(asset.predicted_y3)}</small></td>
-    ${marketCells}<td class="score-cell ceiling-score" data-label="Live signal"><strong>${liveSignal}</strong><small>${liveContext}</small></td>
+    <td class="score-cell projection-cell" data-label="Y1"><strong>${score(asset.predicted_y1)}</strong><small>${number(asset.predicted_y1_ppg, 1)} PPG</small></td>
+    <td class="score-cell projection-cell" data-label="Y3"><strong>${score(asset.predicted_y3)}</strong><small>${number(asset.predicted_y3_ppg, 1)} PPG</small></td>
+    ${marketCells}
   </tr>`;
+}
+
+function dynastyTableHeader(label, sortKey, sublabel, title = label) {
+  const active = state.dynastySort === sortKey;
+  return `<th title="${html(title)}"><button class="table-sort-button prospect-sort-button${active ? " is-active" : ""}" type="button" data-dynasty-sort="${html(sortKey)}"><span class="market-heading-name">${html(label)}</span><small class="market-heading-key">${html(sublabel)}</small><i aria-hidden="true">${active ? "↓" : "↕"}</i></button></th>`;
 }
 
 function renderDynastyTable(rows, market = {}) {
@@ -775,7 +1040,22 @@ function renderDynastyTable(rows, market = {}) {
   const marketHeaders = marketSources.length
     ? `${marketHeader("Market avg", "market_average", "avg rank · Δ model")}${marketSources.map((source) => marketHeader(marketSourceLabel(source), `market_${source}`, "rank · Δ model · Δ avg")).join("")}`
     : "";
-  $("#dynasty-grid").innerHTML = `<table class="prospect-table dynasty-table"><thead><tr><th>Rank</th><th>Asset / team</th><th>Pos</th><th>Type</th><th>Dynasty grade</th><th>Value points</th><th>Y2 / Y3</th>${marketHeaders}<th>Live signal</th></tr></thead><tbody>${rows.map((row) => dynastyTableRow(row, marketSources)).join("")}</tbody></table>`;
+  const headers = [
+    dynastyTableHeader("RANK", "value", "DYNASTY RANK", "Sort by dynasty value"),
+    dynastyTableHeader("PLAYER / TEAM", "name", "PLAYER NAME", "Sort alphabetically by player name"),
+    dynastyTableHeader("POS", "position", "POSITION", "Sort by position"),
+    dynastyTableHeader("AGE", "age", "CURRENT AGE", "Sort by current age"),
+    dynastyTableHeader("AVAILABILITY", "availability", "POSTERIOR", "Sort by availability"),
+    dynastyTableHeader("PPR / GAME", "current_ppr", "CURRENT SEASON", "Sort by current fantasy points per game"),
+    dynastyTableHeader("RECENT PPR", "trend_ppr", "TREND WINDOW", "Sort by recent fantasy points per game"),
+    dynastyTableHeader("ROLE / WEEK", "role", "POSITION ROLE", "Sort by recent position role"),
+    dynastyTableHeader("DYNASTY GRADE", "grade", "OVERALL GRADE", "Sort by dynasty grade"),
+    dynastyTableHeader("VALUE POINTS", "value", "FUTURE VALUE", "Sort by dynasty value points"),
+    dynastyTableHeader("Y1", "y1", "PROJECTION", "Sort by year one projection"),
+    dynastyTableHeader("Y3", "y3", "PROJECTION", "Sort by year three projection"),
+  ].join("");
+  $("#dynasty-grid").innerHTML = `<table class="prospect-table dynasty-table"><thead><tr>${headers}${marketHeaders}</tr></thead><tbody>${rows.map((row) => dynastyTableRow(row, marketSources)).join("")}</tbody></table>`;
+  initLazyHeadshots($("#dynasty-grid"));
 }
 
 async function loadDynasty() {
@@ -787,16 +1067,21 @@ async function loadDynasty() {
     include_prospects: state.dynastyIncludeProspects ? "true" : "false",
     prospect_model: state.dynastyPostDraft ? "post_draft" : "pre_draft",
     market_sources: state.dynastyMarketSources.join(","),
+    trend_window: state.dynastyTrendWindow,
     position: state.dynastyPosition,
     sort: state.dynastySort,
+    metric: state.dynastyMetric,
+    metric_min: state.dynastyMetricMin,
     q: state.dynastySearch,
   });
   try {
     const payload = await request(`/api/dynasty?${query}`);
     if (requestId !== state.activeRequest) return;
     const summary = renderDynastyMetrics(payload);
-    $("#topbar-context").textContent = "DYNASTY RANKINGS";
-    $("#board-model-label").textContent = "LIVE NFL EWMA + AGE CURVE / PROSPECTS";
+    $("#board-view-name").textContent = "Dynasty board";
+    $("#board-season-label").textContent = summary.active_season || state.dynastySeason;
+    $("#topbar-context").textContent = "DYNASTY BOARD";
+    $("#board-model-label").textContent = "Dynasty value model";
     $("#dynasty-count").textContent = number(payload.total);
     const activeAsOf = `NFL ${summary.active_season}${summary.active_week ? ` Week ${summary.active_week}` : ""}`;
     $("#dynasty-mode-note").textContent = !state.dynastyIncludeProspects
@@ -1447,7 +1732,10 @@ function rollingSnapshotProfile(prospect, model) {
   const snapshotLabel = value("snapshot_label") || prospect.snapshot_label || "Latest available snapshot";
   const collegeGames = value("current_games");
   const careerFp = value("career_fp_per_game");
-  return `<section id="profile-snapshot" class="profile-section rolling-snapshot-profile"><div class="profile-section-head"><div><span class="eyebrow">ROOKIE OUTLOOK</span><h3>Current evidence</h3></div><span class="profile-section-tag">${html(snapshotLabel)}</span></div>${rollingGradeContext(prospect, model)}<div class="snapshot-kpi-grid"><div class="snapshot-kpi production"><span>COLLEGE FANTASY / G</span><strong>${number(value("current_fp_per_game"), 1)}</strong><small>${number(careerFp, 1)} career average · ${number(collegeGames)} games</small></div><div class="snapshot-kpi"><span>USAGE / G</span><strong>${number(value("current_opportunity_per_game"), 1)}</strong><small>${number(value("current_opportunity"))} current opportunities</small></div><div class="snapshot-kpi advanced"><span>EPA / PLAY</span><strong>${number(value("current_position_epa_per_play"), 2)}</strong><small>${html(prospect.position)} adjusted</small></div><div class="snapshot-kpi advanced"><span>EXPLOSIVE RATE</span><strong>${percent(value("current_explosive_rate"))}</strong><small>${number(value("current_explosive_plays"))}/${number(value("current_explosive_denominator"))} plays used</small></div><div class="snapshot-kpi"><span>TEAM YARD SHARE</span><strong>${percent(share)}</strong><small>${html(shareLabel)} · ${percent(value("current_team_opportunity_share"))} team usage</small></div></div><div class="snapshot-detail-grid"><div><span class="eyebrow">TEAM ENVIRONMENT</span><strong>FPI ${number(value("team_fpi"), 1)}</strong><small>${number(value("team_epa_offense"), 1)} offensive efficiency · ${percent(value("team_pass_rate"))} pass rate</small></div><div><span class="eyebrow">RECRUITING</span><strong>${number(value("recruiting_stars"), 1)} stars</strong><small>composite ${number(value("recruiting_composite"), 1)} · national #${number(value("recruiting_national_rank"))}</small></div></div></section>`;
+  const age = numeric(value("age_at_snapshot"));
+  const birthday = value("date_of_birth") ? String(value("date_of_birth")).slice(0, 10) : "No verified birthday";
+  const ageLabel = age === null ? "Age unavailable" : `${number(age, 1)}${birthday === "No verified birthday" ? " estimated" : ""}`;
+  return `<section id="profile-snapshot" class="profile-section rolling-snapshot-profile"><div class="profile-section-head"><div><span class="eyebrow">ROOKIE OUTLOOK</span><h3>Current evidence</h3></div><span class="profile-section-tag">${html(snapshotLabel)}</span></div>${rollingGradeContext(prospect, model)}<div class="snapshot-kpi-grid"><div class="snapshot-kpi production"><span>COLLEGE FANTASY / G</span><strong>${number(value("current_fp_per_game"), 1)}</strong><small>${number(careerFp, 1)} career average · ${number(collegeGames)} games</small></div><div class="snapshot-kpi"><span>USAGE / G</span><strong>${number(value("current_opportunity_per_game"), 1)}</strong><small>${number(value("current_opportunity"))} current opportunities</small></div><div class="snapshot-kpi advanced"><span>EPA / PLAY</span><strong>${number(value("current_position_epa_per_play"), 2)}</strong><small>${html(prospect.position)} adjusted</small></div><div class="snapshot-kpi advanced"><span>EXPLOSIVE RATE</span><strong>${percent(value("current_explosive_rate"))}</strong><small>${number(value("current_explosive_plays"))}/${number(value("current_explosive_denominator"))} plays used</small></div><div class="snapshot-kpi"><span>TEAM YARD SHARE</span><strong>${percent(share)}</strong><small>${html(shareLabel)} · ${percent(value("current_team_opportunity_share"))} team usage</small></div></div><div class="snapshot-detail-grid"><div><span class="eyebrow">TEAM ENVIRONMENT</span><strong>FPI ${number(value("team_fpi"), 1)}</strong><small>${number(value("team_epa_offense"), 1)} offensive efficiency · ${percent(value("team_pass_rate"))} pass rate</small></div><div><span class="eyebrow">RECRUITING</span><strong>${number(value("recruiting_stars"), 1)} stars</strong><small>composite ${number(value("recruiting_composite"), 1)} · national #${number(value("recruiting_national_rank"))}</small></div><div><span class="eyebrow">AGE / BIRTHDAY</span><strong>${html(ageLabel)}</strong><small>${html(birthday)} · ${html(birthday === "No verified birthday" ? "estimated from college year" : value("birthday_source") || "ESPN roster")}</small></div></div></section>`;
 }
 
 function collegeRow(row, position) {
@@ -1489,6 +1777,9 @@ function renderProfile(payload, prospectMode = false) {
   const profileDescriptor = prospectMode
     ? `${calendarYear(prospect.class_season)} rookie outlook`
     : readableRole(identity.nfl_position, "college profile");
+  const profileAge = prospectMode
+    ? (numeric(value("age_at_snapshot")) === null ? "age unavailable" : `age ${number(value("age_at_snapshot"), 1)}${value("date_of_birth") ? "" : " estimated"}`)
+    : "";
   const flags = [prospect.role_ood_flag ? "UNUSUAL ROLE" : "", prospect.profile_ood_flag ? "UNUSUAL PROFILE" : "", prospect.shallow_history_flag ? "LIMITED HISTORY" : "", prospect.draft_eligibility_source === "college_timeline" ? "ELIGIBILITY CONFIRMED" : ""].filter(Boolean);
   const featureGroups = [
     { title: "Adjusted efficiency", keys: ["final_pass_yards_per_attempt_adj", "final_rush_yards_per_carry_adj", "final_receiving_yards_per_target_adj", "final_pass_epa_per_attempt_adj", "final_rush_epa_per_carry_adj", "final_receiving_epa_per_target_adj"] },
@@ -1524,7 +1815,7 @@ function renderProfile(payload, prospectMode = false) {
     ["Timeline", "profile-timeline"],
     ["NFL", "profile-nfl"],
   ].filter(Boolean).map(([label, id]) => `<a href="#${id}">${label}</a>`).join("");
-  $("#detail-content").innerHTML = `<div class="profile-sheet"><header class="profile-hero"><div class="profile-hero-top"><div class="profile-topline"><span>PLAYER FILE</span><span>/</span><span>${html(position)}</span><span>/</span><span>${prospectMode ? `${calendarYear(prospect.class_season)} CLASS` : "HISTORICAL"}</span></div><span class="profile-source">${rolling ? "ROOKIE BOARD MODEL" : prospectMode ? html(modelLabel(value("primary_board_model"))) : "COLLEGE ARCHIVE"}</span></div><div class="profile-title-row"><div class="profile-identity">${profileHeadshot}<div><h2>${html(name)}</h2><p>${html(school)} · ${html(profileDescriptor)}</p></div></div><div class="profile-hero-scores">${heroGrade}<div class="profile-rank-block"><span>BOARD RANK</span><strong>${rankValue}</strong><small>${rankNote}</small></div></div></div><div class="profile-meta"><span>${prospectMode ? `${number(prospect.college_seasons)} college seasons` : `${number(career.college_seasons)} college seasons`}</span><span>${number(career.games)} college games</span><span>${nflRows.length ? `${nflRows.length} NFL seasons linked` : "No NFL production in record"}</span></div>${profileFlags}</header><nav class="profile-nav" aria-label="Profile sections"><span>JUMP TO</span>${profileNavLinks}</nav><main class="profile-body">
+  $("#detail-content").innerHTML = `<div class="profile-sheet"><header class="profile-hero"><div class="profile-hero-top"><div class="profile-topline"><span>PLAYER FILE</span><span>/</span><span>${html(position)}</span><span>/</span><span>${prospectMode ? `${calendarYear(prospect.class_season)} CLASS` : "HISTORICAL"}</span></div><span class="profile-source">${rolling ? "ROOKIE BOARD MODEL" : prospectMode ? html(modelLabel(value("primary_board_model"))) : "COLLEGE ARCHIVE"}</span></div><div class="profile-title-row"><div class="profile-identity">${profileHeadshot}<div><h2>${html(name)}</h2><p>${html(school)} · ${html(profileDescriptor)}${profileAge ? ` · ${html(profileAge)}` : ""}</p></div></div><div class="profile-hero-scores">${heroGrade}<div class="profile-rank-block"><span>BOARD RANK</span><strong>${rankValue}</strong><small>${rankNote}</small></div></div></div><div class="profile-meta"><span>${prospectMode ? `${number(prospect.college_seasons)} college seasons` : `${number(career.college_seasons)} college seasons`}</span><span>${number(career.games)} college games</span><span>${nflRows.length ? `${nflRows.length} NFL seasons linked` : "No NFL production in record"}</span></div>${profileFlags}</header><nav class="profile-nav" aria-label="Profile sections"><span>JUMP TO</span>${profileNavLinks}</nav><main class="profile-body">
     ${rollingMarkup}
     ${modelMarkup}
     <section id="profile-production" class="profile-section production-section"><div class="profile-section-head"><div><span class="eyebrow">COLLEGE SIGNAL</span><h3>Production profile</h3></div><span class="profile-section-tag">CONTEXT ADJUSTED</span></div>${featureMarkup || `<p class="quiet-copy">No current model feature payload is available.</p>`}</section>
@@ -1548,6 +1839,544 @@ async function openProfile(playerId, prospectSeason = null, modelMode = null) {
   }
 }
 
+const weeklyChartMetricDefinitions = {
+  ppr: { label: "Full PPR", key: "ppr", format: (value) => number(value, 1), unit: "PPR" },
+  attempts: { label: "Pass attempts", key: "attempts", format: (value) => number(value), unit: "ATT" },
+  pass_attempt_share: { label: "Pass attempt share", key: "pass_attempt_share", format: (value) => percent(value), unit: "%" },
+  passing_yards: { label: "Passing yards", key: "passing_yards", format: (value) => number(value), unit: "PASS YDS" },
+  passing_tds: { label: "Passing TDs", key: "passing_tds", format: (value) => number(value), unit: "PASS TD" },
+  passing_interceptions: { label: "Interceptions", key: "passing_interceptions", format: (value) => number(value), unit: "INT" },
+  completion_rate: { label: "Completion rate", key: "completion_rate", format: (value) => percent(value), unit: "%" },
+  yards_per_attempt: { label: "Yards / attempt", key: "yards_per_attempt", format: (value) => number(value, 1), unit: "Y/A" },
+  passing_epa_per_attempt: { label: "EPA / attempt", key: "passing_epa_per_attempt", format: (value) => signedValue(value, 2), unit: "EPA / ATT" },
+  passing_cpoe: { label: "CPOE", key: "passing_cpoe", format: (value) => signedValue(value, 1), unit: "CPOE" },
+  sack_rate: { label: "Sack rate", key: "sack_rate", format: (value) => percent(value), unit: "%" },
+  rushing_yards: { label: "Rushing yards", key: "rushing_yards", format: (value) => number(value), unit: "RUSH YDS" },
+  rushing_tds: { label: "Rushing TDs", key: "rushing_tds", format: (value) => number(value), unit: "RUSH TD" },
+  carries: { label: "Carries", key: "carries", format: (value) => number(value), unit: "CAR" },
+  carry_share: { label: "Carry share", key: "carry_share", format: (value) => percent(value), unit: "%" },
+  opportunity_share: { label: "Opportunity share", key: "opportunity_share", format: (value) => percent(value), unit: "%" },
+  touches: { label: "Touches", key: "touches", format: (value) => number(value), unit: "TOUCH" },
+  targets: { label: "Targets", key: "targets", format: (value) => number(value), unit: "TGT" },
+  target_share: { label: "Target share", key: "target_share", format: (value) => percent(value), unit: "%" },
+  yards_per_carry: { label: "Yards / carry", key: "yards_per_carry", format: (value) => number(value, 1), unit: "Y/C" },
+  rushing_epa_per_carry: { label: "EPA / carry", key: "rushing_epa_per_carry", format: (value) => signedValue(value, 2), unit: "EPA / CAR" },
+  explosive_run_rate: { label: "Explosive run rate", key: "explosive_run_rate", format: (value) => percent(value), unit: "%" },
+  receiving_yards: { label: "Receiving yards", key: "receiving_yards", format: (value) => number(value), unit: "REC YDS" },
+  receiving_yards_per_target: { label: "Yards / target", key: "receiving_yards_per_target", format: (value) => number(value, 1), unit: "Y/TGT" },
+  role_volume: { label: "Role volume", key: "role_volume", format: (value) => number(value, 1), unit: "ROLE / W" },
+};
+
+const weeklyChartMetricSets = {
+  QB: ["ppr", "attempts", "pass_attempt_share", "passing_yards", "passing_tds", "passing_interceptions", "completion_rate", "yards_per_attempt", "passing_epa_per_attempt", "passing_cpoe", "sack_rate", "rushing_yards"],
+  RB: ["ppr", "carries", "carry_share", "opportunity_share", "touches", "targets", "target_share", "rushing_yards", "rushing_tds", "yards_per_carry", "rushing_epa_per_carry", "explosive_run_rate"],
+  WR: ["ppr", "targets", "target_share", "receiving_yards", "receiving_yards_per_target", "rushing_yards", "role_volume"],
+  TE: ["ppr", "targets", "target_share", "receiving_yards", "receiving_yards_per_target", "rushing_yards", "role_volume"],
+};
+const weeklySignedMetricKeys = new Set(["passing_epa_per_attempt", "passing_cpoe", "rushing_epa_per_carry"]);
+
+function weeklyChartMetricsForPosition(position) {
+  const keys = weeklyChartMetricSets[String(position || "").toUpperCase()] || weeklyChartMetricSets.WR;
+  return keys.map((key) => [key, weeklyChartMetricDefinitions[key]]).filter(([, metric]) => metric);
+}
+
+function weeklyChartNiceMax(maxValue, metricKey) {
+  const percentMetrics = new Set(["pass_attempt_share", "completion_rate", "carry_share", "opportunity_share", "target_share", "sack_rate", "explosive_run_rate"]);
+  const baseMax = percentMetrics.has(metricKey) ? Math.max(Number(maxValue) || 0, 0.1) : Math.max(Number(maxValue) || 0, 1);
+  const rawStep = baseMax / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const normalized = rawStep / magnitude;
+  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
+  return step * 5;
+}
+
+function weeklyChartScale(weeks, metricKey) {
+  const values = weeks.map((row) => numeric(row[weeklyChartMetricDefinitions[metricKey]?.key || metricKey]) || 0);
+  if (!weeklySignedMetricKeys.has(metricKey)) return { min: 0, max: weeklyChartNiceMax(Math.max(...values, 0), metricKey) };
+  const rawMin = Math.min(...values, 0);
+  const rawMax = Math.max(...values, 0);
+  const rawStep = Math.max(rawMax - rawMin, 1) / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const normalized = rawStep / magnitude;
+  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
+  return { min: Math.floor(rawMin / step) * step, max: Math.ceil(rawMax / step) * step || step };
+}
+
+function weeklyChartSvg(weeks, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const width = 820;
+  const height = 260;
+  const left = 52;
+  const right = 16;
+  const top = 14;
+  const bottom = 34;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const values = weeks.map((row) => numeric(row[metric.key]) || 0);
+  const scale = weeklyChartScale(weeks, metricKey);
+  const x = (index) => weeks.length <= 1 ? left + plotWidth / 2 : left + (index / (weeks.length - 1)) * plotWidth;
+  const y = (value) => top + plotHeight - ((value - scale.min) / (scale.max - scale.min)) * plotHeight;
+  const ticks = Array.from({ length: 6 }, (_, index) => scale.min + (scale.max - scale.min) * (index / 5));
+  const grid = ticks.map((tick) => {
+    const yPosition = y(tick).toFixed(2);
+    return `<line class="weekly-chart-grid" x1="${left}" y1="${yPosition}" x2="${width - right}" y2="${yPosition}"></line><text class="weekly-chart-axis-label" x="${left - 8}" y="${Number(yPosition) + 3}" text-anchor="end">${html(metric.format(tick))}</text>`;
+  }).join("");
+  const step = Math.max(1, Math.ceil(weeks.length / 8));
+  const labels = weeks.map((row, index) => ({ row, index })).filter(({ index }) => index % step === 0 || index === weeks.length - 1).map(({ row, index }) => `<text class="weekly-chart-x-label" x="${x(index).toFixed(2)}" y="${height - 10}">W${number(row.week)}</text>`).join("");
+  const path = weeks.map((row, index) => `${index ? "L" : "M"}${x(index).toFixed(2)},${y(numeric(row[metric.key]) || 0).toFixed(2)}`).join(" ");
+  const points = weeks.map((row, index) => {
+    const value = numeric(row[metric.key]) || 0;
+    const missed = row.is_observed === false;
+    return `<circle class="weekly-chart-point${missed ? " is-missed" : ""}" cx="${x(index).toFixed(2)}" cy="${y(value).toFixed(2)}" r="${missed ? 3 : 4}"><title>Week ${number(row.week)} · ${html(metric.format(value))}${missed ? " · missed week" : ""}</title></circle>`;
+  }).join("");
+  return `<div class="weekly-chart-svg-wrap"><svg class="weekly-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${html(metric.label)} by calendar week"><line class="weekly-chart-axis" x1="${left}" y1="${top}" x2="${left}" y2="${height - bottom}"></line><line class="weekly-chart-axis" x1="${left}" y1="${height - bottom}" x2="${width - right}" y2="${height - bottom}"></line>${grid}<path class="weekly-chart-line" d="${path}"></path>${points}${labels}</svg></div>`;
+}
+
+function weeklyChartMarkup(weeks, position, metricKey = "ppr") {
+  const metrics = weeklyChartMetricsForPosition(position);
+  const activeMetric = metrics.some(([key]) => key === metricKey) ? metricKey : metrics[0]?.[0] || "ppr";
+  const buttons = metrics.map(([key, metric]) => `<button type="button" class="${key === activeMetric ? "active" : ""}" data-weekly-metric="${key}" aria-pressed="${key === activeMetric}">${html(metric.label)}</button>`).join("");
+  return `<div class="weekly-chart" id="weekly-line-chart"><div class="weekly-chart-controls" role="tablist" aria-label="Weekly chart metric">${buttons}</div>${weeklyChartSvg(weeks, activeMetric)}<div class="weekly-chart-legend"><span>Calendar weeks · missed weeks = 0</span><span>${html((weeklyChartMetricDefinitions[activeMetric] || weeklyChartMetricDefinitions.ppr).unit)} · actual y axis</span></div></div>`;
+}
+
+function bindWeeklyChart(weeks) {
+  const chart = $("#weekly-line-chart");
+  if (!chart) return;
+  chart.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-weekly-metric]");
+    if (!button) return;
+    const metricKey = button.dataset.weeklyMetric;
+    if (!weeklyChartMetricDefinitions[metricKey]) return;
+    chart.querySelectorAll("button[data-weekly-metric]").forEach((item) => {
+      const active = item === button;
+      item.classList.toggle("active", active);
+      item.setAttribute("aria-pressed", String(active));
+    });
+    const svgWrap = chart.querySelector(".weekly-chart-svg-wrap");
+    if (svgWrap) svgWrap.outerHTML = weeklyChartSvg(weeks, metricKey);
+    const legend = chart.querySelector(".weekly-chart-legend span:last-child");
+    if (legend) legend.textContent = `${weeklyChartMetricDefinitions[metricKey].unit} · actual y axis`;
+  });
+}
+
+function shareCardMetricValue(metric, row) {
+  return numeric(row?.[metric.key]) || 0;
+}
+
+function shareCardSvgLegacy(weeks, player, trend, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const width = 1200;
+  const height = 675;
+  const scale = weeklyChartScale(weeks, metricKey);
+  const chart = { left: 520, top: 174, width: 615, height: 246 };
+  const x = (index) => weeks.length <= 1 ? chart.left + chart.width / 2 : chart.left + (index / (weeks.length - 1)) * chart.width;
+  const y = (value) => chart.top + chart.height - ((value - scale.min) / (scale.max - scale.min)) * chart.height;
+  const tickMarkup = Array.from({ length: 5 }, (_, index) => {
+    const tick = scale.min + (scale.max - scale.min) * index / 4;
+    const yPosition = y(tick).toFixed(2);
+    return `<line x1="${chart.left}" y1="${yPosition}" x2="${chart.left + chart.width}" y2="${yPosition}" stroke="#303830" stroke-width="1"/><text x="${chart.left - 14}" y="${Number(yPosition) + 4}" fill="#9fa79c" font-family="monospace" font-size="14" text-anchor="end">${html(metric.format(tick))}</text>`;
+  }).join("");
+  const labelStep = Math.max(1, Math.ceil(weeks.length / 8));
+  const labels = weeks.map((row, index) => ({ row, index })).filter(({ index }) => index % labelStep === 0 || index === weeks.length - 1).map(({ row, index }) => `<text x="${x(index).toFixed(2)}" y="${chart.top + chart.height + 31}" fill="#9fa79c" font-family="monospace" font-size="14" text-anchor="middle">W${number(row.week)}</text>`).join("");
+  const path = weeks.map((row, index) => `${index ? "L" : "M"}${x(index).toFixed(2)},${y(shareCardMetricValue(metric, row)).toFixed(2)}`).join(" ");
+  const points = weeks.map((row, index) => `<circle cx="${x(index).toFixed(2)}" cy="${y(shareCardMetricValue(metric, row)).toFixed(2)}" r="${row.is_observed === false ? 4 : 5}" fill="${row.is_observed === false ? "#303830" : "#111310"}" stroke="${row.is_observed === false ? "#70796e" : "#c5d53d"}" stroke-width="2"/>`).join("");
+  const lastWeek = weeks[weeks.length - 1] || {};
+  const recent = numeric(player.trend_ppr_avg ?? trend.last4_ppr_avg);
+  const seasonPpr = numeric(trend.season_ppr);
+  const rank = numeric(player.dynasty_rank);
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const team = player.team || trend.team || player.team_name || player.school || "—";
+  const position = player.position || trend.position || "—";
+  const headshot = String(player.headshot_url || "").trim();
+  const initials = playerInitials(name);
+  const headshotMarkup = headshot
+    ? `<image href="${html(headshot)}" x="58" y="128" width="214" height="252" preserveAspectRatio="xMidYMid slice" filter="url(#dillo-photo)" opacity="0.92"/>`
+    : `<text x="165" y="270" fill="#c5d53d" font-family="monospace" font-size="52" text-anchor="middle">${html(initials)}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${html(name)} ${html(metric.label)} weekly graph"><defs><filter id="dillo-photo" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncR type="linear" slope="1.08" intercept="-0.03"/><feFuncG type="linear" slope="1.08" intercept="-0.03"/><feFuncB type="linear" slope="1.08" intercept="-0.03"/></feComponentTransfer></filter></defs><rect width="${width}" height="${height}" fill="#111310"/><rect x="28" y="28" width="${width - 56}" height="${height - 56}" fill="none" stroke="#3c463b"/><path d="M28 92H1172M28 510H1172" stroke="#3c463b"/><text x="58" y="67" fill="#c5d53d" font-family="monospace" font-size="15" letter-spacing="2">DILLO DYNASTY / WEEKLY CUT</text><text x="1142" y="67" fill="#9fa79c" font-family="monospace" font-size="15" text-anchor="end" letter-spacing="1">${calendarYear(trend.season || player.current_season)} · WEEK ${number(trend.latest_week)}</text><rect x="58" y="128" width="214" height="252" fill="#252b25" stroke="#687365"/>${headshotMarkup}<text x="58" y="426" fill="#c5d53d" font-family="monospace" font-size="14" letter-spacing="2">${html(position)} / DYNASTY #${rank === null ? "—" : number(rank)}</text><text x="58" y="468" fill="#f3f3ee" font-family="sans-serif" font-size="33" font-weight="700">${html(name)}</text><text x="58" y="496" fill="#aeb6aa" font-family="monospace" font-size="15">${html(team)}</text><rect x="470" y="128" width="690" height="326" fill="#171b17" stroke="#3c463b"/><text x="510" y="160" fill="#9fa79c" font-family="monospace" font-size="13" letter-spacing="2">${html(metric.label.toUpperCase())}</text><text x="1140" y="162" fill="#c5d53d" font-family="monospace" font-size="22" text-anchor="end">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text>${tickMarkup}<line x1="${chart.left}" y1="${chart.top}" x2="${chart.left}" y2="${chart.top + chart.height}" stroke="#687365"/><line x1="${chart.left}" y1="${chart.top + chart.height}" x2="${chart.left + chart.width}" y2="${chart.top + chart.height}" stroke="#687365"/><path d="${path}" fill="none" stroke="#c5d53d" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>${points}${labels}<text x="58" y="560" fill="#9fa79c" font-family="monospace" font-size="13" letter-spacing="1">LAST ${number(player.trend_window || 4)} WEEKS</text><text x="58" y="600" fill="#f3f3ee" font-family="monospace" font-size="24">${recent === null ? "—" : number(recent, 1)} <tspan fill="#9fa79c" font-size="14">PPR / WEEK</tspan></text><text x="450" y="560" fill="#9fa79c" font-family="monospace" font-size="13" letter-spacing="1">SEASON PPR</text><text x="450" y="600" fill="#f3f3ee" font-family="monospace" font-size="24">${seasonPpr === null ? "—" : number(seasonPpr, 1)}</text><text x="735" y="560" fill="#9fa79c" font-family="monospace" font-size="13" letter-spacing="1">WEEK ${number(lastWeek.week)}</text><text x="735" y="600" fill="#f3f3ee" font-family="monospace" font-size="24">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text><text x="1140" y="600" fill="#9fa79c" font-family="monospace" font-size="13" text-anchor="end">DILLO DYNASTY / RESEARCH DESK</text></svg>`;
+}
+
+function shareCardSvgResearchPlate(weeks, player, trend, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const width = 1200;
+  const height = 675;
+  const chart = { left: 438, top: 180, width: 650, height: 214 };
+  const scale = weeklyChartScale(weeks, metricKey);
+  const x = (index) => weeks.length <= 1 ? chart.left + chart.width / 2 : chart.left + (index / (weeks.length - 1)) * chart.width;
+  const y = (value) => chart.top + chart.height - ((value - scale.min) / (scale.max - scale.min)) * chart.height;
+  const ticks = Array.from({ length: 5 }, (_, index) => scale.min + (scale.max - scale.min) * index / 4);
+  const gridMarkup = ticks.map((tick) => {
+    const yPosition = y(tick).toFixed(2);
+    return `<line x1="${chart.left}" y1="${yPosition}" x2="${chart.left + chart.width}" y2="${yPosition}" stroke="#d4d7cf" stroke-width="1"/><text x="${chart.left - 12}" y="${Number(yPosition) + 4}" fill="#626760" font-family="monospace" font-size="13" text-anchor="end">${html(metric.format(tick))}</text>`;
+  }).join("");
+  const labelStep = Math.max(1, Math.ceil(weeks.length / 8));
+  const labels = weeks.map((row, index) => ({ row, index })).filter(({ index }) => index % labelStep === 0 || index === weeks.length - 1).map(({ row, index }) => `<text x="${x(index).toFixed(2)}" y="${chart.top + chart.height + 28}" fill="#626760" font-family="monospace" font-size="13" text-anchor="middle">W${number(row.week)}</text>`).join("");
+  const path = weeks.map((row, index) => `${index ? "L" : "M"}${x(index).toFixed(2)},${y(shareCardMetricValue(metric, row)).toFixed(2)}`).join(" ");
+  const points = weeks.map((row, index) => `<circle cx="${x(index).toFixed(2)}" cy="${y(shareCardMetricValue(metric, row)).toFixed(2)}" r="${row.is_observed === false ? 3 : 4}" fill="${row.is_observed === false ? "#d4d7cf" : "#f7f7f2"}" stroke="${row.is_observed === false ? "#91968e" : "#69751d"}" stroke-width="2"/>`).join("");
+  const lastWeek = weeks[weeks.length - 1] || {};
+  const recent = numeric(player.trend_ppr_avg ?? trend.last4_ppr_avg);
+  const seasonPpr = numeric(trend.season_ppr);
+  const rank = numeric(player.dynasty_rank);
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const team = player.team || trend.team || player.team_name || player.school || "—";
+  const position = player.position || trend.position || "—";
+  const headshot = String(player.headshot_url || "").trim();
+  const brandMark = typeof window !== "undefined" && window.location?.href
+    ? new URL("./assets/dillo-armadillo.png", window.location.href).href
+    : "./assets/dillo-armadillo.png";
+  const headshotMarkup = headshot
+    ? `<image href="${html(headshot)}" x="72" y="126" width="204" height="252" preserveAspectRatio="xMidYMid slice"/>`
+    : `<text x="174" y="270" fill="#69751d" font-family="monospace" font-size="48" text-anchor="middle">${html(playerInitials(name))}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${html(name)} ${html(metric.label)} weekly graph"><rect width="${width}" height="${height}" fill="#efefe9"/><rect x="32" y="32" width="1136" height="611" fill="none" stroke="#111310" stroke-width="2"/><rect x="32" y="32" width="8" height="611" fill="#69751d"/><image href="${html(brandMark)}" x="64" y="46" width="36" height="36" preserveAspectRatio="xMidYMid meet" style="mix-blend-mode:multiply"/><text x="112" y="72" fill="#111310" font-family="monospace" font-size="15" font-weight="700" letter-spacing="2">DILLO DYNASTY</text><text x="292" y="72" fill="#626760" font-family="monospace" font-size="15" letter-spacing="1">/ RESEARCH DESK / WEEKLY DATA</text><text x="1136" y="72" fill="#626760" font-family="monospace" font-size="14" text-anchor="end">${calendarYear(trend.season || player.current_season)} / THROUGH WEEK ${number(trend.latest_week)}</text><line x1="64" y1="94" x2="1136" y2="94" stroke="#aeb3aa"/><rect x="64" y="126" width="212" height="252" fill="#d9ddd0" stroke="#111310"/><rect x="64" y="126" width="8" height="252" fill="#69751d"/>${headshotMarkup}<rect x="64" y="398" width="54" height="4" fill="#9a4526"/><text x="64" y="414" fill="#69751d" font-family="monospace" font-size="14" font-weight="700" letter-spacing="1">${html(position)} / DYNASTY #${rank === null ? "—" : number(rank)}</text><text x="64" y="454" fill="#111310" font-family="sans-serif" font-size="32" font-weight="700">${html(name)}</text><text x="64" y="480" fill="#626760" font-family="monospace" font-size="15">${html(team)}</text><line x1="374" y1="126" x2="1136" y2="126" stroke="#111310" stroke-width="2"/><text x="374" y="158" fill="#626760" font-family="monospace" font-size="13" letter-spacing="1">${html(metric.label.toUpperCase())} / CALENDAR WEEK</text><text x="1136" y="158" fill="#69751d" font-family="monospace" font-size="22" font-weight="700" text-anchor="end">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text>${gridMarkup}<line x1="${chart.left}" y1="${chart.top}" x2="${chart.left}" y2="${chart.top + chart.height}" stroke="#626760"/><line x1="${chart.left}" y1="${chart.top + chart.height}" x2="${chart.left + chart.width}" y2="${chart.top + chart.height}" stroke="#626760"/><path d="${path}" fill="none" stroke="#69751d" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>${points}${labels}<line x1="64" y1="526" x2="1136" y2="526" stroke="#aeb3aa"/><text x="64" y="562" fill="#626760" font-family="monospace" font-size="12" letter-spacing="1">RECENT PPR / WEEK</text><text x="64" y="598" fill="#111310" font-family="monospace" font-size="24" font-weight="700">${recent === null ? "—" : number(recent, 1)}</text><text x="350" y="562" fill="#626760" font-family="monospace" font-size="12" letter-spacing="1">SEASON PPR</text><text x="350" y="598" fill="#111310" font-family="monospace" font-size="24" font-weight="700">${seasonPpr === null ? "—" : number(seasonPpr, 1)}</text><text x="636" y="562" fill="#626760" font-family="monospace" font-size="12" letter-spacing="1">LATEST WEEK</text><text x="636" y="598" fill="#111310" font-family="monospace" font-size="24" font-weight="700">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text><text x="1136" y="598" fill="#626760" font-family="monospace" font-size="12" text-anchor="end">MISSED WEEKS = 0 · DILLO DYNASTY</text></svg>`;
+}
+
+function shareCardSvgPoster(weeks, player, trend, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const width = 1200;
+  const height = 675;
+  const chart = { left: 430, top: 228, width: 670, height: 190 };
+  const scale = weeklyChartScale(weeks, metricKey);
+  const x = (index) => weeks.length <= 1 ? chart.left + chart.width / 2 : chart.left + (index / (weeks.length - 1)) * chart.width;
+  const y = (value) => chart.top + chart.height - ((value - scale.min) / (scale.max - scale.min)) * chart.height;
+  const ticks = Array.from({ length: 5 }, (_, index) => scale.min + (scale.max - scale.min) * index / 4);
+  const gridMarkup = ticks.map((tick) => {
+    const yPosition = y(tick).toFixed(2);
+    return `<line x1="${chart.left}" y1="${yPosition}" x2="${chart.left + chart.width}" y2="${yPosition}" stroke="#dbcdb6" stroke-width="1"/><text x="${chart.left - 12}" y="${Number(yPosition) + 4}" fill="#665b4e" font-family="monospace" font-size="12" text-anchor="end">${html(metric.format(tick))}</text>`;
+  }).join("");
+  const labelStep = Math.max(1, Math.ceil(weeks.length / 8));
+  const labels = weeks.map((row, index) => ({ row, index })).filter(({ index }) => index % labelStep === 0 || index === weeks.length - 1).map(({ row, index }) => `<text x="${x(index).toFixed(2)}" y="${chart.top + chart.height + 27}" fill="#665b4e" font-family="monospace" font-size="12" text-anchor="middle">W${number(row.week)}</text>`).join("");
+  const path = weeks.map((row, index) => `${index ? "L" : "M"}${x(index).toFixed(2)},${y(shareCardMetricValue(metric, row)).toFixed(2)}`).join(" ");
+  const points = weeks.map((row, index) => `<circle cx="${x(index).toFixed(2)}" cy="${y(shareCardMetricValue(metric, row)).toFixed(2)}" r="${row.is_observed === false ? 3 : 4}" fill="${row.is_observed === false ? "#dbcdb6" : "#f7edda"}" stroke="${row.is_observed === false ? "#9a8d7c" : "#c45a2b"}" stroke-width="2"/>`).join("");
+  const lastWeek = weeks[weeks.length - 1] || {};
+  const recent = numeric(player.trend_ppr_avg ?? trend.last4_ppr_avg);
+  const seasonPpr = numeric(trend.season_ppr);
+  const rank = numeric(player.dynasty_rank);
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const team = player.team || trend.team || player.team_name || player.school || "—";
+  const position = player.position || trend.position || "—";
+  const headshot = String(player.headshot_url || "").trim();
+  const brandMark = typeof window !== "undefined" && window.location?.href
+    ? new URL("./assets/dillo-armadillo.png", window.location.href).href
+    : "./assets/dillo-armadillo.png";
+  const nameSize = String(name).length > 18 ? 31 : 39;
+  const headshotMarkup = headshot
+    ? `<image href="${html(headshot)}" x="70" y="120" width="218" height="270" preserveAspectRatio="xMidYMid slice" clip-path="url(#photo-window)"/>`
+    : `<text x="179" y="275" fill="#d6a83e" font-family="monospace" font-size="48" text-anchor="middle">${html(playerInitials(name))}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${html(name)} ${html(metric.label)} weekly graph"><defs><clipPath id="photo-window"><rect x="70" y="120" width="218" height="270"/></clipPath></defs><rect width="${width}" height="${height}" fill="#f1e6d2"/><rect width="348" height="${height}" fill="#241913"/><rect x="348" width="852" height="134" fill="#a34d2c"/><path d="M348 134H1200V180H348Z" fill="#d6a83e"/><image href="${html(brandMark)}" x="1035" y="18" width="112" height="96" preserveAspectRatio="xMidYMid meet" style="mix-blend-mode:multiply"/><text x="58" y="62" fill="#f1e6d2" font-family="monospace" font-size="14" font-weight="700" letter-spacing="2">DILLO DYNASTY</text><text x="58" y="84" fill="#bcae99" font-family="monospace" font-size="11" letter-spacing="1">8-BIT SCOUTING DESK</text><text x="390" y="52" fill="#f6e7d0" font-family="monospace" font-size="13" font-weight="700" letter-spacing="2">WEEKLY CUT / ${calendarYear(trend.season || player.current_season)}</text><text x="390" y="111" fill="#f6e7d0" font-family="monospace" font-size="16" letter-spacing="1">${html(metric.label.toUpperCase())}</text><text x="1008" y="112" fill="#f6e7d0" font-family="monospace" font-size="72" font-weight="700" text-anchor="end">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text><text x="1142" y="112" fill="#3d2117" font-family="monospace" font-size="12" text-anchor="end">THRU W${number(trend.latest_week)}</text><rect x="52" y="112" width="244" height="286" fill="#d6a83e"/><rect x="70" y="120" width="218" height="270" fill="#f1e6d2" stroke="#f1e6d2" stroke-width="2"/>${headshotMarkup}<rect x="52" y="412" width="64" height="5" fill="#c45a2b"/><text x="52" y="444" fill="#d6a83e" font-family="monospace" font-size="13" font-weight="700" letter-spacing="1">${html(position)} / DYNASTY #${rank === null ? "—" : number(rank)}</text><text x="52" y="485" fill="#f1e6d2" font-family="sans-serif" font-size="${nameSize}" font-weight="700">${html(name)}</text><text x="52" y="514" fill="#bcae99" font-family="monospace" font-size="15">${html(team)}</text><text x="52" y="590" fill="#bcae99" font-family="monospace" font-size="11" letter-spacing="1">PLAYER FILE / ${calendarYear(trend.season || player.current_season)}</text><text x="52" y="618" fill="#f1e6d2" font-family="monospace" font-size="12">FORM · ROLE · PRODUCTION</text><rect x="390" y="202" width="752" height="260" fill="#f7edda"/><text x="390" y="192" fill="#665b4e" font-family="monospace" font-size="12" letter-spacing="1">WEEKLY TRACE / MISSED WEEKS PLOTTED AT ZERO</text>${gridMarkup}<line x1="${chart.left}" y1="${chart.top}" x2="${chart.left}" y2="${chart.top + chart.height}" stroke="#665b4e"/><line x1="${chart.left}" y1="${chart.top + chart.height}" x2="${chart.left + chart.width}" y2="${chart.top + chart.height}" stroke="#665b4e"/><path d="${path}" fill="none" stroke="#c45a2b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>${points}${labels}<path d="M390 493H1142" stroke="#bcae99"/><text x="390" y="533" fill="#665b4e" font-family="monospace" font-size="11" letter-spacing="1">RECENT PPR / WEEK</text><text x="390" y="568" fill="#241913" font-family="monospace" font-size="28" font-weight="700">${recent === null ? "—" : number(recent, 1)}</text><text x="640" y="533" fill="#665b4e" font-family="monospace" font-size="11" letter-spacing="1">SEASON PPR</text><text x="640" y="568" fill="#241913" font-family="monospace" font-size="28" font-weight="700">${seasonPpr === null ? "—" : number(seasonPpr, 1)}</text><text x="890" y="533" fill="#665b4e" font-family="monospace" font-size="11" letter-spacing="1">LATEST WEEK</text><text x="890" y="568" fill="#241913" font-family="monospace" font-size="28" font-weight="700">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text><text x="1142" y="568" fill="#665b4e" font-family="monospace" font-size="11" text-anchor="end">DILLO DYNASTY / ${html(position)}</text><text x="390" y="625" fill="#665b4e" font-family="monospace" font-size="11">${calendarYear(trend.season || player.current_season)} / ${number(trend.latest_week)} WEEKS OF RECORD</text><text x="1142" y="625" fill="#665b4e" font-family="monospace" font-size="11" text-anchor="end">PUBLIC RESEARCH ARTIFACT</text></svg>`;
+}
+
+function shareCardMetricSummary(weeks, metric, trend) {
+  const observed = weeks.filter((row) => row.is_observed !== false);
+  const values = observed.map((row) => numeric(row[metric.key]) || 0);
+  const totalMetrics = new Set(["attempts", "passing_yards", "passing_tds", "passing_interceptions", "carries", "rushing_yards", "rushing_tds", "targets", "touches", "receiving_yards"]);
+  if (metric.key === "ppr") return { label: "FULL PPR / SEASON", value: numeric(trend.season_ppr) ?? values.reduce((sum, value) => sum + value, 0) };
+  if (totalMetrics.has(metric.key)) return { label: `${metric.label.toUpperCase()} / SEASON`, value: values.reduce((sum, value) => sum + value, 0) };
+  const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  return { label: `${metric.label.toUpperCase()} / OBSERVED WEEKS`, value: average };
+}
+
+function shareCardSvgPosterLegacy(weeks, player, trend, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const summary = shareCardMetricSummary(weeks, metric, trend);
+  const width = 1200;
+  const height = 675;
+  const chart = { left: 430, top: 228, width: 670, height: 190 };
+  const scale = weeklyChartScale(weeks, metricKey);
+  const x = (index) => weeks.length <= 1 ? chart.left + chart.width / 2 : chart.left + (index / (weeks.length - 1)) * chart.width;
+  const y = (value) => chart.top + chart.height - ((value - scale.min) / (scale.max - scale.min)) * chart.height;
+  const ticks = Array.from({ length: 6 }, (_, index) => scale.min + (scale.max - scale.min) * index / 5);
+  const gridMarkup = ticks.map((tick) => {
+    const yPosition = y(tick).toFixed(2);
+    return `<line x1="${chart.left}" y1="${yPosition}" x2="${chart.left + chart.width}" y2="${yPosition}" stroke="#dbcdb6" stroke-width="1"/><text x="${chart.left - 12}" y="${Number(yPosition) + 4}" fill="#665b4e" font-family="monospace" font-size="12" text-anchor="end">${html(metric.format(tick))}</text>`;
+  }).join("");
+  const labelStep = Math.max(1, Math.ceil(weeks.length / 8));
+  const labels = weeks.map((row, index) => ({ row, index })).filter(({ index }) => index % labelStep === 0 || index === weeks.length - 1).map(({ row, index }) => `<text x="${x(index).toFixed(2)}" y="${chart.top + chart.height + 27}" fill="#665b4e" font-family="monospace" font-size="12" text-anchor="middle">W${number(row.week)}</text>`).join("");
+  const noGameLabels = weeks.filter((row) => row.is_observed === false).map((row) => {
+    const index = weeks.indexOf(row);
+    return `<text x="${x(index).toFixed(2)}" y="${chart.top + chart.height + 46}" fill="#9a8d7c" font-family="monospace" font-size="9" text-anchor="middle">NO GAME</text>`;
+  }).join("");
+  const path = weeks.map((row, index) => `${index ? "L" : "M"}${x(index).toFixed(2)},${y(shareCardMetricValue(metric, row)).toFixed(2)}`).join(" ");
+  const points = weeks.map((row, index) => `<circle cx="${x(index).toFixed(2)}" cy="${y(shareCardMetricValue(metric, row)).toFixed(2)}" r="${row.is_observed === false ? 3 : 4}" fill="${row.is_observed === false ? "#dbcdb6" : "#f7edda"}" stroke="${row.is_observed === false ? "#9a8d7c" : "#c45a2b"}" stroke-width="2"/>`).join("");
+  const lastWeek = weeks[weeks.length - 1] || {};
+  const recent = numeric(player.trend_ppr_avg ?? trend.last4_ppr_avg);
+  const seasonPpr = numeric(trend.season_ppr);
+  const rank = numeric(player.dynasty_rank);
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const team = player.team || trend.team || player.team_name || player.school || "—";
+  const position = player.position || trend.position || "—";
+  const headshot = String(player.headshot_url || "").trim();
+  const brandMark = typeof window !== "undefined" && window.location?.href
+    ? new URL("./assets/dillo-armadillo.png", window.location.href).href
+    : "./assets/dillo-armadillo.png";
+  const nameSize = String(name).length > 18 ? 31 : 39;
+  const headshotMarkup = headshot
+    ? `<image href="${html(headshot)}" x="78" y="132" width="182" height="225" preserveAspectRatio="xMidYMid slice" clip-path="url(#photo-window)"/>`
+    : `<text x="169" y="252" fill="#d6a83e" font-family="monospace" font-size="48" text-anchor="middle">${html(playerInitials(name))}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${html(name)} ${html(metric.label)} weekly graph"><defs><clipPath id="photo-window"><rect x="78" y="132" width="182" height="225"/></clipPath></defs><rect width="${width}" height="${height}" fill="#f1e6d2"/><rect width="348" height="${height}" fill="#241913"/><rect x="348" width="852" height="134" fill="#a34d2c"/><path d="M348 134H1200V180H348Z" fill="#d6a83e"/><image href="${html(brandMark)}" x="50" y="42" width="42" height="36" preserveAspectRatio="xMidYMid meet" style="mix-blend-mode:multiply"/><text x="106" y="62" fill="#f1e6d2" font-family="monospace" font-size="14" font-weight="700" letter-spacing="2">DILLO DYNASTY</text><text x="106" y="82" fill="#bcae99" font-family="monospace" font-size="11">WEEKLY DATA</text><text x="390" y="52" fill="#f6e7d0" font-family="monospace" font-size="13" font-weight="700" letter-spacing="2">${calendarYear(trend.season || player.current_season)} · WEEK ${number(trend.latest_week)}</text><text x="390" y="111" fill="#f6e7d0" font-family="monospace" font-size="16" letter-spacing="1">${html(summary.label)}</text><text x="1008" y="112" fill="#f6e7d0" font-family="monospace" font-size="72" font-weight="700" text-anchor="end">${html(metric.format(summary.value))}</text><rect x="52" y="112" width="228" height="252" fill="#d6a83e"/><rect x="70" y="122" width="198" height="245" fill="#f1e6d2" stroke="#f1e6d2" stroke-width="2"/>${headshotMarkup}<rect x="52" y="382" width="54" height="5" fill="#c45a2b"/><text x="52" y="414" fill="#d6a83e" font-family="monospace" font-size="13" font-weight="700" letter-spacing="1">${html(position)} / #${rank === null ? "—" : number(rank)}</text><text x="52" y="455" fill="#f1e6d2" font-family="sans-serif" font-size="${nameSize}" font-weight="700">${html(name)}</text><text x="52" y="484" fill="#bcae99" font-family="monospace" font-size="15">${html(team)}</text><text x="52" y="584" fill="#bcae99" font-family="monospace" font-size="12">${calendarYear(trend.season || player.current_season)} · W${number(trend.latest_week)}</text><rect x="390" y="202" width="752" height="260" fill="#f7edda"/><text x="390" y="192" fill="#665b4e" font-family="monospace" font-size="12" letter-spacing="1">${html(metric.label.toUpperCase())} / WEEKLY PATH</text>${gridMarkup}<line x1="${chart.left}" y1="${chart.top}" x2="${chart.left}" y2="${chart.top + chart.height}" stroke="#665b4e"/><line x1="${chart.left}" y1="${chart.top + chart.height}" x2="${chart.left + chart.width}" y2="${chart.top + chart.height}" stroke="#665b4e"/><path d="${path}" fill="none" stroke="#c45a2b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>${points}${labels}${noGameLabels}<path d="M390 493H1142" stroke="#bcae99"/><text x="390" y="533" fill="#665b4e" font-family="monospace" font-size="11" letter-spacing="1">LAST ${number(player.trend_window || 4)} WEEKS / PPR</text><text x="390" y="568" fill="#241913" font-family="monospace" font-size="28" font-weight="700">${recent === null ? "—" : number(recent, 1)}</text><text x="640" y="533" fill="#665b4e" font-family="monospace" font-size="11" letter-spacing="1">SEASON PPR</text><text x="640" y="568" fill="#241913" font-family="monospace" font-size="28" font-weight="700">${seasonPpr === null ? "—" : number(seasonPpr, 1)}</text><text x="890" y="533" fill="#665b4e" font-family="monospace" font-size="11" letter-spacing="1">W${number(lastWeek.week)}</text><text x="890" y="568" fill="#241913" font-family="monospace" font-size="28" font-weight="700">${html(metric.format(shareCardMetricValue(metric, lastWeek)))}</text><text x="1142" y="568" fill="#665b4e" font-family="monospace" font-size="11" text-anchor="end">${html(position)} / FULL PPR</text><text x="390" y="625" fill="#665b4e" font-family="monospace" font-size="11">ZERO WEEKS REMAIN VISIBLE</text><text x="1142" y="625" fill="#665b4e" font-family="monospace" font-size="11" text-anchor="end">ROLLING SNAPSHOT</text></svg>`;
+}
+
+function shareCardSvg(weeks, player, trend, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const summary = shareCardMetricSummary(weeks, metric, trend);
+  const width = 1200;
+  const height = 675;
+  const paper = "#f3f0e7";
+  const ink = "#171916";
+  const muted = "#5d625b";
+  const rule = "#c7c6bb";
+  const olive = "#65741f";
+  const missed = "#a3a49d";
+  const chart = { left: 390, top: 220, width: 730, height: 194 };
+  const scale = weeklyChartScale(weeks, metricKey);
+  const x = (index) => weeks.length <= 1 ? chart.left + chart.width / 2 : chart.left + (index / (weeks.length - 1)) * chart.width;
+  const y = (value) => chart.top + chart.height - ((value - scale.min) / (scale.max - scale.min)) * chart.height;
+  const ticks = Array.from({ length: 6 }, (_, index) => scale.min + (scale.max - scale.min) * index / 5);
+  const gridMarkup = ticks.map((tick) => {
+    const yPosition = y(tick).toFixed(2);
+    return `<line x1="${chart.left}" y1="${yPosition}" x2="${chart.left + chart.width}" y2="${yPosition}" stroke="${rule}" stroke-width="1"/><text x="${chart.left - 14}" y="${Number(yPosition) + 4}" fill="${muted}" font-family="Courier New, monospace" font-size="12" text-anchor="end">${html(metric.format(tick))}</text>`;
+  }).join("");
+  const labelStep = Math.max(1, Math.ceil(weeks.length / 8));
+  const labels = weeks
+    .map((row, index) => ({ row, index }))
+    .filter(({ index }) => index % labelStep === 0 || index === weeks.length - 1)
+    .map(({ row, index }) => `<text x="${x(index).toFixed(2)}" y="${chart.top + chart.height + 25}" fill="${muted}" font-family="Courier New, monospace" font-size="12" text-anchor="middle">W${number(row.week)}</text>`)
+    .join("");
+  const path = weeks.map((row, index) => `${index ? "L" : "M"}${x(index).toFixed(2)},${y(shareCardMetricValue(metric, row)).toFixed(2)}`).join(" ");
+  const points = weeks.map((row, index) => {
+    const isMissed = row.is_observed === false;
+    return `<circle cx="${x(index).toFixed(2)}" cy="${y(shareCardMetricValue(metric, row)).toFixed(2)}" r="${isMissed ? 4 : 5}" fill="${isMissed ? paper : olive}" stroke="${isMissed ? missed : paper}" stroke-width="2"/>`;
+  }).join("");
+  const lastWeek = weeks[weeks.length - 1] || {};
+  const recent = numeric(player.trend_ppr_avg ?? trend.last4_ppr_avg);
+  const rank = numeric(player.dynasty_rank);
+  const observedGames = weeks.filter((row) => row.is_observed !== false).length;
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const team = player.team || trend.team || player.team_name || player.school || "—";
+  const position = player.position || trend.position || "—";
+  const season = calendarYear(trend.season || player.current_season);
+  const headshot = String(player.headshot_url || "").trim();
+  const brandMark = typeof window !== "undefined" && window.location?.href
+    ? new URL("./assets/dillo-armadillo.png", window.location.href).href
+    : "./assets/dillo-armadillo.png";
+  const nameSize = String(name).length > 15 ? 24 : 35;
+  const headshotMarkup = headshot
+    ? `<image href="${html(headshot)}" x="56" y="244" width="166" height="166" preserveAspectRatio="xMidYMid slice" clip-path="url(#photo-window)"/>`
+    : `<text x="139" y="340" fill="${olive}" font-family="Courier New, monospace" font-size="44" text-anchor="middle">${html(playerInitials(name))}</text>`;
+  const chartTitle = metric.key === "ppr" ? "Full PPR" : metric.label;
+  const latestValue = metric.format(shareCardMetricValue(metric, lastWeek));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${html(name)} ${html(chartTitle)} by week"><defs><clipPath id="photo-window"><rect x="56" y="244" width="166" height="166"/></clipPath></defs><rect width="${width}" height="${height}" fill="${paper}"/><rect x="28" y="28" width="1144" height="619" fill="none" stroke="${ink}" stroke-width="2"/><image href="${html(brandMark)}" x="56" y="46" width="31" height="28" preserveAspectRatio="xMidYMid meet" style="mix-blend-mode:multiply"/><text x="98" y="67" fill="${ink}" font-family="Courier New, monospace" font-size="15" font-weight="700" letter-spacing="1">DILLO DYNASTY</text><text x="1144" y="67" fill="${muted}" font-family="Courier New, monospace" font-size="14" text-anchor="end">${season} · THROUGH WEEK ${number(trend.latest_week)}</text><line x1="56" y1="96" x2="1144" y2="96" stroke="${rule}"/><text x="56" y="140" fill="${olive}" font-family="Courier New, monospace" font-size="14" font-weight="700">${html(position)} · ${html(team)}</text><text x="56" y="194" fill="${ink}" font-family="Georgia, serif" font-size="${nameSize}" font-weight="700">${html(name)}</text><text x="56" y="220" fill="${muted}" font-family="Courier New, monospace" font-size="13">Dynasty rank ${rank === null ? "—" : `#${number(rank)}`}</text><rect x="56" y="244" width="166" height="166" fill="#e9e6dc" stroke="${ink}" stroke-width="1"/>${headshotMarkup}<line x1="56" y1="438" x2="222" y2="438" stroke="${rule}"/><text x="56" y="472" fill="${muted}" font-family="Courier New, monospace" font-size="12">PLAYER TREND</text><text x="56" y="498" fill="${ink}" font-family="Courier New, monospace" font-size="14">${season} season</text><text x="330" y="140" fill="${ink}" font-family="Georgia, serif" font-size="27" font-weight="700">${html(chartTitle)} by week</text><text x="1144" y="143" fill="${olive}" font-family="Courier New, monospace" font-size="30" font-weight="700" text-anchor="end">${html(metric.format(summary.value))}<tspan fill="${muted}" font-size="12"> / SEASON</tspan></text><text x="330" y="168" fill="${muted}" font-family="Courier New, monospace" font-size="12">Calendar weeks · unplayed weeks shown as 0</text><text x="1144" y="168" fill="${muted}" font-family="Courier New, monospace" font-size="12" text-anchor="end">${number(observedGames)} games</text>${gridMarkup}<line x1="${chart.left}" y1="${chart.top}" x2="${chart.left}" y2="${chart.top + chart.height}" stroke="${ink}"/><line x1="${chart.left}" y1="${chart.top + chart.height}" x2="${chart.left + chart.width}" y2="${chart.top + chart.height}" stroke="${ink}"/><path d="${path}" fill="none" stroke="${olive}" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>${points}${labels}<line x1="330" y1="486" x2="1144" y2="486" stroke="${rule}"/><text x="330" y="520" fill="${muted}" font-family="Courier New, monospace" font-size="12">LAST ${number(player.trend_window || 4)} WEEKS</text><text x="330" y="553" fill="${ink}" font-family="Courier New, monospace" font-size="25" font-weight="700">${recent === null ? "—" : number(recent, 1)}<tspan fill="${muted}" font-size="12"> PPR / WEEK</tspan></text><text x="620" y="520" fill="${muted}" font-family="Courier New, monospace" font-size="12">WEEK ${number(lastWeek.week)}</text><text x="620" y="553" fill="${ink}" font-family="Courier New, monospace" font-size="25" font-weight="700">${html(latestValue)}<tspan fill="${muted}" font-size="12"> ${html(metric.unit)}</tspan></text><text x="910" y="520" fill="${muted}" font-family="Courier New, monospace" font-size="12">DATA THROUGH</text><text x="910" y="553" fill="${ink}" font-family="Courier New, monospace" font-size="25" font-weight="700">W${number(trend.latest_week)}</text><text x="56" y="620" fill="${muted}" font-family="Courier New, monospace" font-size="11">${season} · ${html(metric.label)} · weekly values</text></svg>`;
+}
+
+function shareCardDataText(weeks, player, trend, metricKey) {
+  const metric = weeklyChartMetricDefinitions[metricKey] || weeklyChartMetricDefinitions.ppr;
+  const lastWeek = weeks[weeks.length - 1] || {};
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const position = player.position || trend.position || "—";
+  const team = player.team || trend.team || player.team_name || player.school || "—";
+  return `${name} · ${position} · ${team}\n${metric.label}: ${metric.format(shareCardMetricValue(metric, lastWeek))} in Week ${number(lastWeek.week)}\n${number(player.trend_ppr_avg ?? trend.last4_ppr_avg, 1)} PPR/week over the last ${number(player.trend_window || 4)} weeks · Dynasty rank #${number(player.dynasty_rank)}`;
+}
+
+async function shareCardAssetDataUrl(url) {
+  const response = await fetch(url, { mode: "cors", cache: "force-cache" });
+  if (!response.ok) throw new Error(`Asset unavailable: ${url}`);
+  const blob = await response.blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function shareCardPngBlob(weeks, player, trend, metricKey) {
+  let svg = shareCardSvg(weeks, player, trend, metricKey);
+  const brandMark = typeof window !== "undefined" && window.location?.href
+    ? new URL("./assets/dillo-armadillo.png", window.location.href).href
+    : "./assets/dillo-armadillo.png";
+  const assets = [brandMark, String(player.headshot_url || "").trim()].filter(Boolean);
+  for (const asset of assets) {
+    const escapedAsset = html(asset);
+    try {
+      const dataUrl = await shareCardAssetDataUrl(asset);
+      svg = svg.split(escapedAsset).join(dataUrl);
+    } catch (error) {
+      // A blocked remote headshot should not prevent the branded card from exporting.
+      svg = svg.split(escapedAsset).join("");
+    }
+  }
+  const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+  const image = new Image();
+  image.decoding = "async";
+  image.src = svgUrl;
+  return new Promise((resolve, reject) => {
+    image.onload = () => {
+      try {
+        const exportScale = 2;
+        const canvas = document.createElement("canvas");
+        canvas.width = 1200 * exportScale;
+        canvas.height = 675 * exportScale;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          URL.revokeObjectURL(svgUrl);
+          if (blob) resolve(blob);
+          else reject(new Error("PNG conversion failed."));
+        }, "image/png");
+      } catch (error) {
+        URL.revokeObjectURL(svgUrl);
+        reject(error);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      reject(new Error("PNG conversion failed."));
+    };
+  });
+}
+
+async function copyShareCardPng(blob) {
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    throw new Error("Image clipboard is not supported in this browser.");
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+}
+
+function bindShareCard(payload) {
+  const select = $("#share-card-metric");
+  const preview = $("#share-card-preview");
+  const status = $("#share-card-status");
+  if (!select || !preview) return;
+  const { player, trend, weeks } = payload;
+  const setStatus = (message) => {
+    if (status) status.textContent = message;
+  };
+  const render = () => {
+    preview.innerHTML = shareCardSvg(weeks, player, trend, select.value);
+    setStatus("");
+  };
+  select.addEventListener("change", render);
+  $("#share-card-jump")?.addEventListener("click", () => $("#share-card-workbench")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  $("#share-card-svg")?.addEventListener("click", () => {
+    const svg = shareCardSvg(weeks, player, trend, select.value);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${slug(player.athlete_name || "player")}-${select.value}-weekly.svg`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setStatus("SVG downloaded");
+  });
+  $("#share-card-png")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    setStatus("Rendering PNG…");
+    try {
+      const blob = await shareCardPngBlob(weeks, player, trend, select.value);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slug(player.athlete_name || "player")}-${select.value}-weekly.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setStatus("PNG downloaded");
+    } catch (error) {
+      setStatus("PNG unavailable — use SVG source");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  $("#share-card-copy-png")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    setStatus("Rendering PNG…");
+    try {
+      const blob = await shareCardPngBlob(weeks, player, trend, select.value);
+      await copyShareCardPng(blob);
+      setStatus("PNG copied to clipboard");
+    } catch (error) {
+      setStatus("PNG copy unavailable — use download");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  $("#share-card-copy")?.addEventListener("click", async () => {
+    try {
+      await copyText(shareCardSvg(weeks, player, trend, select.value));
+      setStatus("SVG copied to clipboard");
+    } catch (error) {
+      setStatus("Copy unavailable — use download");
+    }
+  });
+  $("#share-card-copy-data")?.addEventListener("click", async () => {
+    try {
+      await copyText(shareCardDataText(weeks, player, trend, select.value));
+      setStatus("Data segment copied");
+    } catch (error) {
+      setStatus("Copy unavailable");
+    }
+  });
+  render();
+}
+
+function dynastyTrendCell(value, digits = 0, suffix = "") {
+  return `<td><strong>${number(value, digits)}</strong>${suffix ? `<small>${suffix}</small>` : ""}</td>`;
+}
+
+function dynastyTrendPercentCell(value, suffix = "%") {
+  return `<td><strong>${percent(value)}</strong>${suffix ? `<small>${suffix}</small>` : ""}</td>`;
+}
+
+function dynastyTrendRow(row, position) {
+  const missed = row.is_observed === false;
+  const weekCell = `<td><strong>W${number(row.week)}</strong><small>${missed ? "missed / no game" : html(row.team || "—")}</small></td>`;
+  const common = dynastyTrendCell(row.ppr, 1, "PPR");
+  const pos = String(position || "").toUpperCase();
+  if (pos === "QB") {
+    return `<tr class="${missed ? "trend-missed-row" : ""}">${weekCell}${common}${dynastyTrendCell(row.attempts, 0, "ATT")}${dynastyTrendPercentCell(row.pass_attempt_share, "PASS SHARE")}${dynastyTrendCell(row.passing_yards, 0, "PASS YDS")}${dynastyTrendCell(row.passing_tds, 0, "PASS TD")}${dynastyTrendCell(row.passing_interceptions, 0, "INT")}${dynastyTrendPercentCell(row.completion_rate, "COMP")}${dynastyTrendCell(row.yards_per_attempt, 1, "Y/A")}${dynastyTrendCell(row.passing_epa_per_attempt, 2, "EPA / ATT")}${dynastyTrendCell(row.passing_cpoe, 1, "CPOE")}${dynastyTrendPercentCell(row.sack_rate, "SACK")}${dynastyTrendCell(row.rushing_yards, 0, "RUSH YDS")}</tr>`;
+  }
+  if (pos === "RB") {
+    return `<tr class="${missed ? "trend-missed-row" : ""}">${weekCell}${common}${dynastyTrendCell(row.carries, 0, "CAR")}${dynastyTrendPercentCell(row.carry_share, "CARRY SHARE")}${dynastyTrendCell(row.role_volume, 1, "OPP")}${dynastyTrendPercentCell(row.opportunity_share, "OPP SHARE")}${dynastyTrendCell(row.targets, 0, "TGT")}${dynastyTrendPercentCell(row.target_share, "TARGET SHARE")}${dynastyTrendCell(row.touches, 0, "TOUCH")}${dynastyTrendCell(row.rushing_yards, 0, "RUSH YDS")}${dynastyTrendCell(row.rushing_tds, 0, "RUSH TD")}${dynastyTrendCell(row.yards_per_carry, 1, "Y/C")}${dynastyTrendPercentCell(row.explosive_run_rate, "EXPLOSIVE")}</tr>`;
+  }
+  return `<tr class="${missed ? "trend-missed-row" : ""}">${weekCell}${common}${dynastyTrendCell(row.targets, 0, "TGT")}${dynastyTrendPercentCell(row.target_share, "TARGET SHARE")}${dynastyTrendCell(row.receptions, 0, "REC")}${dynastyTrendCell(row.receiving_yards, 0, "REC YDS")}${dynastyTrendCell(row.receiving_yards_per_target, 1, "Y/TGT")}${dynastyTrendCell(row.rushing_yards, 0, "RUSH YDS")}</tr>`;
+}
+
+function dynastyTrendTable(weeks, position) {
+  const pos = String(position || "").toUpperCase();
+  const headers = pos === "QB"
+    ? ["WEEK", "PPR", "ATT", "PASS SHARE", "PASS YDS", "PASS TD", "INT", "COMP", "Y/A", "EPA / ATT", "CPOE", "SACK", "RUSH YDS"]
+    : pos === "RB"
+      ? ["WEEK", "PPR", "CAR", "CARRY SHARE", "OPP", "OPP SHARE", "TGT", "TARGET SHARE", "TOUCH", "RUSH YDS", "RUSH TD", "Y/C", "EXPLOSIVE"]
+      : ["WEEK", "PPR", "TGT", "TARGET SHARE", "REC", "REC YDS", "Y/TGT", "RUSH YDS"];
+  return `<div class="trend-week-table-wrap"><table class="trend-week-table"><thead><tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr></thead><tbody>${weeks.map((row) => dynastyTrendRow(row, position)).reverse().join("")}</tbody></table></div>`;
+}
+
+function renderDynastyTrendProfile(payload) {
+  const player = payload.player || {};
+  const trend = payload.weekly_trends || {};
+  const weeks = Array.isArray(trend.weeks) ? trend.weeks : [];
+  const position = player.position || trend.position || "—";
+  const name = player.athlete_name || trend.athlete_name || "Player";
+  const team = player.team || trend.team || "Unknown team";
+  const recentWindow = numeric(player.trend_window) || 4;
+  const recentPpr = player.trend_ppr_avg ?? trend[`last${recentWindow}_ppr_avg`];
+  const recentDelta = player.trend_ppr_delta ?? trend[`last${recentWindow}_ppr_delta`];
+  const recentRole = player.trend_role_avg ?? trend[`last${recentWindow}_role_avg`];
+  const recentRoleDelta = player.trend_role_delta ?? trend[`last${recentWindow}_role_delta`];
+  const productionLabel = player.trend_production_label || trend.production_trend || "—";
+  const roleLabel = player.trend_role_label || trend.role_trend || "—";
+  const evaluation = player.trend_evaluation || trend.trend_evaluation || "No weekly evaluation";
+  const chartMarkup = weeks.length ? weeklyChartMarkup(weeks, position, "ppr") : `<div class="no-nfl"><strong>No weekly NFL rows available.</strong><p>This asset does not have a current-season weekly trend record.</p></div>`;
+  const outlook = player.asset_type === "prospect"
+    ? `<p class="quiet-copy">Prospects remain on the long-horizon dynasty board, but they are not included in the NFL weekly trend sample.</p>`
+    : `<div class="trend-outlook-grid"><div><span>DYNASTY GRADE</span><strong>${grade(player.dynasty_grade)}</strong><small>${score(player.dynasty_value_points)} value points</small></div><div><span>Y1 OUTLOOK</span><strong>${number(player.predicted_y1_ppg, 1)} PPG</strong><small>${number(player.predicted_y1_ppg_low, 1)}–${number(player.predicted_y1_ppg_high, 1)} range</small></div><div><span>AGE / AVAILABILITY</span><strong>${number(player.current_age, 1)}</strong><small>${percent(player.availability_rate)} recent availability</small></div><div><span>MODEL CONFIDENCE</span><strong>${html(player.uncertainty_band || "—")}</strong><small>${percent(player.live_confidence)} live confidence</small></div></div>`;
+  const profileHeadshot = playerHeadshot(player);
+  const shareMetricOptions = weeklyChartMetricsForPosition(position).map(([key, metric]) => `<option value="${key}">${html(metric.label)}</option>`).join("");
+  const shareCardMarkup = weeks.length ? `<section id="share-card-workbench" class="share-card-workbench"><div class="share-card-heading"><h3>Weekly graph</h3><span class="share-card-size">PNG export · 2400 × 1350</span></div><div class="share-card-tools"><label><span>METRIC</span><select id="share-card-metric">${shareMetricOptions}</select></label><button id="share-card-png" class="share-card-primary" type="button">DOWNLOAD PNG</button><button id="share-card-copy-png" type="button">COPY PNG</button><button id="share-card-svg" type="button">SVG SOURCE</button><button id="share-card-copy-data" type="button">COPY DATA</button><span id="share-card-status" role="status"></span></div><div id="share-card-preview" class="share-card-preview"></div></section>` : "";
+  $("#detail-content").innerHTML = `<div class="trend-sheet"><header class="trend-profile-hero"><div class="trend-profile-topline"><span>NFL WEEKLY FILE</span><span>/</span><span>${html(position)}</span><span>/</span><span>${calendarYear(trend.season || player.current_season)} SEASON</span><span>/</span><span>THROUGH WEEK ${number(trend.latest_week)}</span>${weeks.length ? '<button id="share-card-jump" class="trend-share-trigger" type="button">SHARE CARD</button>' : ""}</div><div class="trend-profile-title"><div class="trend-profile-identity">${profileHeadshot}<div><h2>${html(name)}</h2><p>${html(team)} · ${html(player.status || "active")} · age ${number(player.current_age, 1)}</p></div></div><div class="trend-profile-rank"><span>DYNASTY RANK</span><strong>#${number(player.dynasty_rank)}</strong><small>${html(player.dynasty_tier || "—")}</small></div></div></header><main class="trend-profile-body"><section class="trend-profile-section"><div class="profile-section-head"><div><span class="eyebrow">WEEKLY EVALUATION</span><h3>${html(evaluation)}</h3></div><span class="profile-section-tag">LAST ${recentWindow} WEEKS</span></div><div class="trend-detail-metrics"><div><span>RECENT PPR / W</span><strong>${number(recentPpr, 1)}</strong><small>${signedValue(recentDelta, 1)} vs prior window</small></div><div><span>ROLE / W</span><strong>${number(recentRole, 1)}</strong><small>${signedValue(recentRoleDelta, 1)} vs prior window</small></div><div><span>PRODUCTION</span><strong class="${trendTone(productionLabel)}">${html(productionLabel)}</strong><small>${number(trend.current_week_ppr, 1)} PPR last calendar week</small></div><div><span>ROLE</span><strong class="${trendTone(roleLabel)}">${html(roleLabel)}</strong><small>${number(trend.season_games)} games played</small></div></div></section><section class="trend-profile-section"><div class="profile-section-head"><div><span class="eyebrow">PRODUCTION PATH</span><h3>Weekly production</h3></div><span class="profile-section-tag">${number(weeks.length)} CALENDAR WEEKS</span></div>${chartMarkup}</section>${shareCardMarkup}<section class="trend-profile-section"><div class="profile-section-head"><div><span class="eyebrow">WEEK LOG</span><h3>Production and role</h3></div><span class="profile-section-tag">POSITION-SPECIFIC</span></div>${weeks.length ? dynastyTrendTable(weeks, position) : ""}</section><section class="trend-profile-section"><div class="profile-section-head"><div><span class="eyebrow">LONG HORIZON</span><h3>Dynasty context</h3></div><span class="profile-section-tag">MODEL OUTPUT</span></div>${outlook}</section></main><div class="profile-footnote">Weekly trend fields are descriptive. Dynasty value remains the long-horizon model output.</div></div>`;
+  bindWeeklyChart(weeks);
+  bindShareCard({ player, trend, weeks });
+}
+
 function closeProfile() {
   $("#detail-overlay").classList.add("hidden");
   $("#detail-overlay").setAttribute("aria-hidden", "true");
@@ -1555,10 +2384,22 @@ function closeProfile() {
 }
 
 function openDynastyProfile(row) {
-  const profileId = row.dataset.profileId;
-  if (!profileId || profileId === "nan") return;
-  if (row.dataset.dynastyType === "prospect") openProfile(profileId, row.dataset.dynastySeason, state.dynastyPostDraft ? "post_draft" : "pre_draft");
-  else openProfile(profileId);
+  const assetId = row.dataset.dynastyId;
+  if (!assetId) return;
+  $("#detail-overlay").classList.remove("hidden");
+  $("#detail-overlay").setAttribute("aria-hidden", "false");
+  $("#detail-content").innerHTML = `<div class="loading-state"><span class="loader"></span><span>Building weekly file…</span></div>`;
+  document.body.classList.add("drawer-open");
+  const query = new URLSearchParams({
+    asset_type: row.dataset.dynastyType || "nfl_player",
+    season: state.dynastySeason,
+    prospect_season: state.dynastyProspectSeason,
+    prospect_model: state.dynastyPostDraft ? "post_draft" : "pre_draft",
+    trend_window: state.dynastyTrendWindow,
+  });
+  request(`/api/dynasty-player/${encodeURIComponent(assetId)}?${query}`).then(renderDynastyTrendProfile).catch((error) => {
+    $("#detail-content").innerHTML = `<div class="error-state"><strong>Weekly file unavailable.</strong><span>${html(error.message)}</span></div>`;
+  });
 }
 
 function bindControls() {
@@ -1574,10 +2415,17 @@ function bindControls() {
   $("#prospect-metric-min").addEventListener("input", (event) => { state.prospectMetricMin = event.target.value; window.clearTimeout(bindControls.metricTimer); bindControls.metricTimer = window.setTimeout(loadProspects, 240); });
   $("#prospect-volume-min").addEventListener("input", (event) => { state.prospectVolumeMin = event.target.value; window.clearTimeout(bindControls.volumeTimer); bindControls.volumeTimer = window.setTimeout(loadProspects, 240); });
   $("#prospect-search").addEventListener("input", (event) => { state.prospectSearch = event.target.value; window.clearTimeout(bindControls.prospectTimer); bindControls.prospectTimer = window.setTimeout(loadProspects, 220); });
+  $("#historical-season").addEventListener("change", (event) => { state.historicalSeason = event.target.value; loadHistorical(); });
+  $("#historical-position").addEventListener("change", (event) => { state.historicalPosition = event.target.value; loadHistorical(); });
+  $("#historical-status").addEventListener("change", (event) => { state.historicalStatus = event.target.value; loadHistorical(); });
+  $("#historical-model").addEventListener("change", (event) => { state.historicalModel = event.target.value; loadHistorical(); });
+  $("#historical-sort").addEventListener("change", (event) => { state.historicalSort = event.target.value; state.historicalSortDirection = event.target.selectedOptions[0]?.dataset.direction || "asc"; loadHistorical(); });
+  $("#historical-search").addEventListener("input", (event) => { state.historicalSearch = event.target.value; window.clearTimeout(bindControls.historicalTimer); bindControls.historicalTimer = window.setTimeout(loadHistorical, 220); });
   $("#dynasty-season").addEventListener("change", (event) => { state.dynastySeason = event.target.value; loadDynasty(); });
   $("#dynasty-prospect-season").addEventListener("change", (event) => { state.dynastyProspectSeason = event.target.value; loadDynasty(); });
   $("#dynasty-include-prospects").addEventListener("change", (event) => { state.dynastyIncludeProspects = event.target.checked; loadDynasty(); });
-  $("#dynasty-post-draft").addEventListener("change", (event) => { state.dynastyPostDraft = event.target.checked; loadDynasty(); });
+  $("#dynasty-trend-window")?.addEventListener("change", (event) => { state.dynastyTrendWindow = event.target.value; loadDynasty(); });
+  $("#dynasty-post-draft")?.addEventListener("change", (event) => { state.dynastyPostDraft = event.target.checked; loadDynasty(); });
   $$('[data-market-source]').forEach((input) => input.addEventListener("change", (event) => {
     const source = event.target.dataset.marketSource;
     state.dynastyMarketSources = state.dynastyMarketSources.filter((item) => item !== source);
@@ -1586,6 +2434,8 @@ function bindControls() {
   }));
   $("#dynasty-position").addEventListener("change", (event) => { state.dynastyPosition = event.target.value; loadDynasty(); });
   $("#dynasty-sort").addEventListener("change", (event) => { state.dynastySort = event.target.value; loadDynasty(); });
+  $("#dynasty-metric").addEventListener("change", (event) => { state.dynastyMetric = event.target.value; loadDynasty(); });
+  $("#dynasty-metric-min").addEventListener("input", (event) => { state.dynastyMetricMin = event.target.value; window.clearTimeout(bindControls.dynastyMetricTimer); bindControls.dynastyMetricTimer = window.setTimeout(loadDynasty, 240); });
   $("#dynasty-search").addEventListener("input", (event) => { state.dynastySearch = event.target.value; window.clearTimeout(bindControls.dynastyTimer); bindControls.dynastyTimer = window.setTimeout(loadDynasty, 220); });
   $("#manager-league-name").addEventListener("input", (event) => { state.managerLeague.leagueName = event.target.value || "My dynasty league"; saveManagerState(); });
   $("#manager-active-team").addEventListener("change", (event) => { state.managerLeague.activeTeamId = event.target.value; saveManagerState(); syncManagerControls(); queueManagerRefresh(); });
@@ -1619,6 +2469,17 @@ function bindControls() {
     const row = event.target.closest("[data-prospect-id]");
     if (row) openProfile(row.dataset.prospectId, row.dataset.prospectSeason);
   });
+  document.addEventListener("contextmenu", async (event) => {
+    const row = event.target.closest("[data-prospect-id]");
+    if (!row) return;
+    event.preventDefault();
+    try {
+      await copyText(row.dataset.prospectId);
+      showToast(`Copied ESPN ID ${row.dataset.prospectId}`);
+    } catch (error) {
+      showToast("Could not copy ESPN ID");
+    }
+  }, true);
   $("#prospect-grid").addEventListener("keydown", (event) => { const row = event.target.closest("[data-prospect-id]"); if (row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openProfile(row.dataset.prospectId, row.dataset.prospectSeason); } });
   $("#dynasty-grid").addEventListener("click", (event) => {
     const sortButton = event.target.closest("[data-dynasty-sort]");
@@ -1657,7 +2518,7 @@ function bindControls() {
   $("#history-list").addEventListener("keydown", (event) => { const row = event.target.closest("[data-player-id]"); if (row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openProfile(row.dataset.playerId); } });
   $("#detail-close").addEventListener("click", closeProfile);
   $("#detail-backdrop").addEventListener("click", closeProfile);
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeProfile(); if (event.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) { event.preventDefault(); (state.mode === "prospects" ? $("#prospect-search") : state.mode === "dynasty" ? $("#dynasty-search") : state.mode === "manager" ? $("#manager-search") : $("#history-search")).focus(); } });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeProfile(); if (event.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) { event.preventDefault(); (state.mode === "prospects" ? $("#prospect-search") : state.mode === "historical" ? $("#historical-search") : state.mode === "dynasty" ? $("#dynasty-search") : state.mode === "manager" ? $("#manager-search") : $("#history-search")).focus(); } });
 }
 
 async function boot() {
