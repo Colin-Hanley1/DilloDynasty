@@ -740,7 +740,7 @@ async function request(path, options = {}) {
       const baseURL = localBaseURL(
         "/api/dynasty-base",
         url,
-        ["season", "prospect_season", "prospect_model", "format"],
+        ["season", "prospect_season", "prospect_pool", "prospect_model", "format"],
         { include_prospects: "true", trend_window: "4" },
       );
       return staticDynastyPayload(await localBaseJSON(baseURL), url);
@@ -1368,6 +1368,7 @@ async function loadDynasty() {
     season: state.dynastySeason,
     format: state.dynastyFormat,
     prospect_season: state.dynastyProspectSeason,
+    prospect_pool: "boarded",
     include_prospects: state.dynastyIncludeProspects ? "true" : "false",
     relevance: state.dynastyShowFringe ? "all" : "core",
     prospect_model: state.dynastyPostDraft ? "post_draft" : "pre_draft",
@@ -1392,15 +1393,16 @@ async function loadDynasty() {
     const activeAsOf = `NFL ${summary.active_season}${summary.active_week ? ` Week ${summary.active_week}` : ""}`;
     const formatNote = summary.dynasty_format_note || `${summary.dynasty_format_label || "Superflex"} format`;
     const relevanceNote = state.dynastyShowFringe ? "full player pool" : "core fantasy assets";
+    const prospectNote = summary.prospect_pool === "2027 Draft Likelies" ? "2027 Draft Likelies" : `${summary.prospect_season} prospects`;
     $("#dynasty-mode-note").textContent = !state.dynastyIncludeProspects
       ? `${activeAsOf} · ${formatNote} · prospects excluded · ${relevanceNote}`
       : summary.prospect_model_effective === "post_draft"
-        ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · draft capital included · ${relevanceNote}`
+        ? `${activeAsOf} · ${formatNote} + ${prospectNote} · draft capital included · ${relevanceNote}`
         : summary.prospect_model_effective === "rolling_snapshot"
-          ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · rolling snapshot rookie signal · ${relevanceNote}`
+          ? `${activeAsOf} · ${formatNote} + ${prospectNote} · rolling snapshot rookie signal · ${relevanceNote}`
         : state.dynastyPostDraft
-          ? `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · no capital-scored class artifact; using pre-draft V5 · ${relevanceNote}`
-          : `${activeAsOf} · ${formatNote} + ${summary.prospect_season} prospects · pre-draft V5 prospect signal · ${relevanceNote}`;
+          ? `${activeAsOf} · ${formatNote} + ${prospectNote} · no capital-scored class artifact; using pre-draft V5 · ${relevanceNote}`
+          : `${activeAsOf} · ${formatNote} + ${prospectNote} · pre-draft V5 prospect signal · ${relevanceNote}`;
     renderDynastyTable(payload.rows || []);
     $("#dynasty-empty").classList.toggle("hidden", Boolean(payload.rows?.length));
   } catch (error) {
@@ -3174,6 +3176,11 @@ function closeProfile() {
 function openDynastyProfile(row) {
   const assetId = row.dataset.dynastyId;
   if (!assetId) return;
+  if ((row.dataset.dynastyType || "").toLowerCase() === "prospect") {
+    const playerId = assetId.replace(/^prospect:/, "");
+    openProfile(playerId, row.dataset.dynastySeason || state.dynastyProspectSeason, "pre_draft");
+    return;
+  }
   $("#detail-overlay").classList.remove("hidden");
   $("#detail-overlay").setAttribute("aria-hidden", "false");
   $("#detail-content").innerHTML = `<div class="loading-state"><span class="loader"></span><span>Building weekly file…</span></div>`;
@@ -3417,7 +3424,11 @@ async function boot() {
     if (summary.model_seasons?.length) {
       $("#prospect-season").innerHTML = summary.model_seasons.slice().reverse().map((season) => `<option value="${season}">${season}</option>`).join("");
       setSelectValue("prospect-season", state.prospectSeason);
-      $("#dynasty-prospect-season").innerHTML = summary.model_seasons.slice().reverse().map((season) => `<option value="${season}">${season}</option>`).join("");
+      $("#dynasty-prospect-season").innerHTML = summary.model_seasons.slice().reverse().map((season) => {
+        const draftYear = Number(season) + 1;
+        const label = draftYear === 2027 ? "2027 Draft Likelies" : `${draftYear} draft class`;
+        return `<option value="${season}">${label}</option>`;
+      }).join("");
       setSelectValue("dynasty-prospect-season", state.dynastyProspectSeason);
     }
     if (summary.active_model_season) {

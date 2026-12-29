@@ -2042,8 +2042,8 @@ class ModelStore:
         trend = self.weekly_trends_by_player.get(_key(player_id))
         return trend.copy() if isinstance(trend, dict) else None
 
-    def _prospect_dynasty_frame(self, season: int, model_mode: str) -> pd.DataFrame:
-        cache_key = (season, model_mode)
+    def _prospect_dynasty_frame(self, season: int, model_mode: str, boarded_only: bool = False) -> pd.DataFrame:
+        cache_key = (season, model_mode, bool(boarded_only))
         if cache_key in self._prospect_dynasty_cache:
             return self._prospect_dynasty_cache[cache_key].copy()
         artifact = self._artifact(season, model_mode)
@@ -2087,12 +2087,24 @@ class ModelStore:
             predictions = self._current_predictions(season, model_mode)
         if predictions.empty:
             return pd.DataFrame()
+        if boarded_only:
+            # The dynasty board uses the curated 2027 Draft Likelies group.
+            # Apply it before the bridge is calculated so non-likely prospects
+            # cannot affect the combined rank distribution or public export.
+            predictions = self._apply_boarded_filter(predictions, season)
+            predictions = predictions[predictions["is_boarded"]].copy()
+            if predictions.empty:
+                return pd.DataFrame()
         predictions = predictions[predictions["final_position"].astype(str).str.upper().isin(DYNASTY_POSITIONS)].copy()
         predictions = self._attach_context(predictions, season)
         out = pd.DataFrame(index=predictions.index)
         out["asset_id"] = "prospect:" + predictions["player_id"].map(_key)
+        out["player_id"] = predictions["player_id"]
         out["profile_id"] = predictions["player_id"].map(_key)
         out["asset_type"] = "prospect"
+        out["headshot_url"] = predictions.get("headshot_url")
+        out["headshot_alt"] = predictions.get("headshot_alt")
+        out["is_boarded"] = predictions.get("is_boarded", False)
         out["athlete_name"] = predictions["athlete_name"]
         out["position"] = predictions["final_position"]
         out["team"] = predictions["school"]
@@ -2486,6 +2498,8 @@ class ModelStore:
             prospect_season = max(self.available_model_seasons or [2026])
         prospect_season = prospect_season if prospect_season in self.model else max(self.available_model_seasons or [2026])
         prospect_model = params.get("prospect_model", "pre_draft").lower()
+        prospect_pool = str(params.get("prospect_pool", "boarded")).lower()
+        boarded_prospects_only = prospect_pool in {"boarded", "likelies", "2027_likelies"}
         include_prospects = _truthy(params.get("include_prospects", "true"))
         position = params.get("position", "ALL").upper()
         search = params.get("q", "").strip().lower()
@@ -2516,7 +2530,7 @@ class ModelStore:
         if asset_type in {"all", "nfl_player", "nfl"}:
             frames.append(self._active_dynasty_frame())
         if include_prospects and asset_type in {"all", "prospect", "prospects"}:
-            frames.append(self._prospect_dynasty_frame(prospect_season, prospect_model))
+            frames.append(self._prospect_dynasty_frame(prospect_season, prospect_model, boarded_prospects_only))
         valid_frames = []
         for part in frames:
             if part.empty:
@@ -2662,6 +2676,7 @@ class ModelStore:
                 if self._artifact(prospect_season, prospect_model)["effective_mode"] == "post_draft"
                 else "pre_draft_v5_expected_value"
             ),
+            "prospect_pool": "2027 Draft Likelies" if boarded_prospects_only else "all eligible prospects",
             "prospects_included": include_prospects,
             "dynasty_format": dynasty_format,
             "dynasty_format_label": DYNASTY_FORMATS[dynasty_format]["label"],
